@@ -1,0 +1,9 @@
+# Covered by repo root .gitignore; kept so client stays clean if opened alone.
+node_modules
+.svelte-kit
+build
+dist
+.vite
+.env
+.env.*
+!.env.example

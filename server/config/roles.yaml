@@ -1,0 +1,39 @@
+# Role -> permissions. Enforced in the service layer on every request; the UI
+# only uses /api/v1/me to hide what the caller cannot do.
+#
+# risk.read_all  — see every risk. Without it a user only sees risks they own
+#                  (risk or remediation owner), risks on applications they own,
+#                  and applications they were granted in application_access.
+
+roles:
+  admin:
+    - risk.read_all
+    - risk.create
+    - risk.update
+    - risk.transition
+    - risk.accept
+    - risk.close
+    - application.write
+    - admin.meta
+    - admin.audit
+
+  risk_lead:
+    - risk.read_all
+    - risk.create
+    - risk.update
+    - risk.transition
+    - risk.accept
+    - risk.close
+    - application.write
+
+  app_owner:
+    - risk.create
+    - risk.update
+    - risk.transition
+
+  remediation_owner:
+    - risk.update
+    - risk.transition
+
+  read_only:
+    - risk.read_all

@@ -1,0 +1,60 @@
+# Lego — bootstrap configuration.
+# Everything that admins change day to day (categories, severities, statuses,
+# transitions, tags, custom fields, applications, notification rules/channels)
+# lives in the database and is edited through Administration. This file only
+# says how to start.
+#
+# Env overrides: LEGO_DB_URL, LEGO_DB_SCHEMA, LEGO_AUTH_MODE, LEGO_DEV_USER,
+# LEGO_DEV_ROLES, LEGO_CORS_ORIGINS, LEGO_DIRECTORY_PROVIDER, LEGO_LDAP_URL,
+# LEGO_LDAP_BASE_DN, LEGO_LDAP_BIND_DN, LEGO_LDAP_BIND_PASSWORD.
+
+database:
+  # SQLAlchemy URL. Windows auth against local SQL Server by default.
+  # For a no-database demo: sqlite:///./lego-dev.db
+  url: "mssql+pyodbc:///?odbc_connect=DRIVER%3D%7BODBC+Driver+17+for+SQL+Server%7D%3BSERVER%3Dlocalhost%3BDATABASE%3DCdsApps%3BTrusted_Connection%3Dyes%3BTrustServerCertificate%3Dyes"
+  schema: lego          # ignored on sqlite
+  pool_size: 5
+  echo: false
+
+auth:
+  # dev    — every request acts as dev_user (local only); X-User / X-Roles headers
+  #          may impersonate others to try permissions
+  # header — trusted reverse proxy / SSO gateway sets X-User (and X-User-Name).
+  #          What a user may do comes from Lego's own Users & access screen.
+  # entra  — reserved for Microsoft Entra ID bearer tokens (not wired yet)
+  mode: dev
+  dev_user: dev.admin
+  dev_user_name: Dev Admin
+  dev_roles: [admin]
+  # Logins created as Admin on first sign-in (bootstrap). Everyone else must be
+  # added by an admin under Administration > Users & access.
+  bootstrap_admins: [dev.admin]
+
+# People search for owner / member pickers.
+# Env: LEGO_DIRECTORY_PROVIDER, LEGO_LDAP_URL, LEGO_LDAP_BASE_DN,
+#      LEGO_LDAP_BIND_DN, LEGO_LDAP_BIND_PASSWORD
+directory:
+  # local — registered Lego users only (works out of the box)
+  # ldap  — Active Directory; uses local until url + bind are filled in
+  provider: ldap
+  ldap:
+    url: ""                 # e.g. ldaps://dc01.corp.example.com:636
+    base_dn: ""             # e.g. DC=corp,DC=example,DC=com
+    bind_dn: ""             # service account DN
+    # bind_password: set via LEGO_LDAP_BIND_PASSWORD (do not commit secrets)
+    user_id_attr: sAMAccountName
+    display_name_attr: displayName
+    email_attr: mail
+    department_attr: department
+    page_size: 25
+    timeout_seconds: 5
+
+policy:
+  # A due date pushed later must carry a reason (recorded in the audit trail).
+  require_reason_on_due_date_extension: true
+  # Upcoming-deadline windows shown on dashboards (days).
+  due_windows: [7, 15, 30]
+
+cors_origins:
+  - http://localhost:5180
+  - http://127.0.0.1:5180

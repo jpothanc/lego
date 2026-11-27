@@ -1,0 +1,169 @@
+// App-wide session state: who I am + metadata (lookups and field definitions).
+// Loaded once by the layout; admin screens call reloadMeta() after changes so
+// every screen picks up new fields / tags / statuses without a refresh.
+import { api, qs } from './api';
+import type { Me, Meta } from './types';
+
+export const session = $state({
+  me: null as Me | null,
+  meta: null as Meta | null,
+  error: null as string | null,
+  /** 'not_registered' | 'deactivated' when the server refused this login. */
+  denied: null as null | { reason: string; message: string },
+  loading: true
+});
+
+export async function loadSession(): Promise<void> {
+  session.loading = true;
+  session.error = null;
+  session.denied = null;
+  try {
+    const [me, meta] = await Promise.all([api.get<Me>('/api/v1/me'), api.get<Meta>('/api/v1/meta')]);
+    session.me = me;
+    session.meta = meta;
+    loadPeople();
+    loadMyTeams();
+  } catch (e) {
+    const d = (e as any)?.details;
+    if ((e as any)?.status === 403 && d?.reason) session.denied = { reason: d.reason, message: (e as Error).message };
+    else session.error = (e as Error).message;
+  } finally {
+    session.loading = false;
+  }
+}
+
+export async function reloadMeta(): Promise<void> {
+  session.meta = await api.get<Meta>('/api/v1/meta');
+}
+
+export function can(perm: string): boolean {
+  return !!session.me?.permissions.includes(perm);
+}
+
+// Lookup helpers — tolerate unknown codes (deactivated or deleted later).
+export function sev(code: string | null | undefined) {
+  return session.meta?.severities.find((s) => s.code === code);
+}
+export function stat(code: string | null | undefined) {
+  return session.meta?.statuses.find((s) => s.code === code);
+}
+export function cat(code: string | null | undefined) {
+  return session.meta?.categories.find((c) => c.code === code);
+}
+export function tagOf(code: string) {
+  return session.meta?.tags.find((t) => t.code === code);
+}
+export function riskFields(categoryCode?: string | null) {
+  return (session.meta?.fields ?? []).filter(
+    (f) => f.entity === 'risk' && f.active && (!categoryCode || !f.categories || f.categories.includes(categoryCode))
+  );
+}
+export function appFields() {
+  return (session.meta?.fields ?? []).filter((f) => f.entity === 'application' && f.active);
+}
+
+// ── theme ──────────────────────────────────────────────────────────────
+// Light is the house default; dark is an explicit, remembered choice.
+export const theme = $state({ mode: 'light' as 'light' | 'dark', effective: 'light' as 'light' | 'dark' });
+
+export function initTheme() {
+  let saved: string | null = null;
+  try { saved = localStorage.getItem('lego.theme'); } catch { /* storage blocked */ }
+  theme.mode = saved === 'dark' ? 'dark' : 'light';
+  applyTheme();
+}
+
+export function setTheme(mode: 'light' | 'dark') {
+  theme.mode = mode;
+  try { localStorage.setItem('lego.theme', mode); } catch { /* storage blocked */ }
+  applyTheme();
+}
+
+function applyTheme() {
+  theme.effective = theme.mode;
+  if (theme.mode === 'dark') document.documentElement.dataset.theme = 'dark';
+  else delete document.documentElement.dataset.theme;
+}
+
+// ── admin-managed value lists ──────────────────────────────────────────
+export function valueList(key: string) {
+  return session.meta?.lists?.[key];
+}
+/** Picker options for a list; keeps `current` visible even if it was deactivated. */
+export function listOptions(key: string, current?: string | null) {
+  const l = valueList(key);
+  const opts = (l?.items ?? []).filter((i) => i.active || i.value === current)
+    .map((i) => ({ value: i.value, label: i.label, color: i.color }));
+  if (current && !opts.some((o) => o.value === current)) opts.push({ value: current, label: current, color: null });
+  return opts;
+}
+export function listLabel(key: string, value: string | null | undefined) {
+  if (!value) return '';
+  return valueList(key)?.items.find((i) => i.value === value)?.label ?? value;
+}
+
+// ── people (active users + directory hits) for owner pickers ───────────
+export const people = $state({ items: [] as { user_id: string; display_name: string; email?: string | null }[] });
+export async function loadPeople() {
+  try { people.items = (await api.get<{ items: { user_id: string; display_name: string }[] }>('/api/v1/users')).items; }
+  catch { people.items = []; }
+}
+function rememberPeople(rows: { user_id: string; display_name: string; email?: string | null }[]) {
+  if (!rows.length) return;
+  const map = new Map(people.items.map((u) => [u.user_id.toLowerCase(), u]));
+  for (const r of rows) {
+    const key = r.user_id.toLowerCase();
+    const prev = map.get(key);
+    map.set(key, { user_id: r.user_id, display_name: r.display_name || r.user_id, email: r.email ?? prev?.email });
+  }
+  people.items = [...map.values()].sort((a, b) => a.display_name.localeCompare(b.display_name));
+}
+/** Owner picker options; keeps an unregistered current owner visible. */
+export function userOptions(current?: string | null) {
+  const opts = people.items.map((u) => ({
+    value: u.user_id,
+    label: u.display_name,
+    hint: u.display_name !== u.user_id ? u.user_id : undefined,
+  }));
+  if (current && !opts.some((o) => o.value === current)) {
+    opts.push({ value: current, label: current, hint: 'not in directory cache' });
+  }
+  return opts;
+}
+/** Live directory search (AD when configured, else Lego users). */
+export async function searchPeople(q: string) {
+  const r = await api.get<{
+    items: { user_id: string; display_name: string; email?: string | null; department?: string | null; source?: string }[];
+  }>('/api/v1/directory/people' + qs({ q, limit: 25 }));
+  rememberPeople(r.items);
+  return r.items.map((u) => ({
+    value: u.user_id,
+    label: u.display_name,
+    hint: [u.user_id !== u.display_name ? u.user_id : '', u.department, u.source === 'ldap' ? 'AD' : '']
+      .filter(Boolean).join(' · ') || undefined,
+  }));
+}
+export function personName(id: string | null | undefined) {
+  if (!id) return '';
+  return people.items.find((u) => u.user_id.toLowerCase() === id.toLowerCase())?.display_name ?? id;
+}
+
+// ── teams ──────────────────────────────────────────────────────────────
+/** Ids of the teams the signed-in user belongs to. */
+export const myTeams = $state({ ids: [] as number[] });
+export async function loadMyTeams() {
+  try { myTeams.ids = (await api.get<{ mine: number[] }>('/api/v1/teams')).mine; } catch { myTeams.ids = []; }
+}
+export function teamOf(id: number | null | undefined) {
+  return session.meta?.teams?.find((t) => t.id === id);
+}
+/** Team picker options (active teams; keeps a deactivated current team visible). */
+export function teamOptions(current?: number | null) {
+  const opts = (session.meta?.teams ?? []).filter((t) => t.active || t.id === current)
+    .map((t) => ({ value: String(t.id), label: t.name, color: t.color, hint: myTeams.ids.includes(t.id) ? 'your stream' : undefined }));
+  return opts;
+}
+/** Absolute, shareable short link for a risk key, e.g. https://lego/r/RSK-00012 */
+export function riskLink(key: string) {
+  return `${location.origin}/r/${encodeURIComponent(key)}`;
+}
