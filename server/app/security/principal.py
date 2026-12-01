@@ -17,6 +17,7 @@ class Principal:
     display_name: str
     roles: tuple[str, ...]
     permissions: frozenset[str] = field(default_factory=frozenset)
+    stream: int | None = None       # the one stream they chose to look at (header switch); never widens what they may see
 
     def can(self, perm: str) -> bool:
         return perm in self.permissions
@@ -26,5 +27,18 @@ class Principal:
             raise Forbidden("You do not have permission to do this (%s)." % perm, {"permission": perm})
 
     @property
+    def restricted(self) -> bool:
+        """SWCI lead: only the allow-list in api/deps. Risk team shares the risk-lead view."""
+        return "swci_lead" in self.roles
+
+    @property
+    def is_risk_member(self) -> bool:
+        return "risk_member" in self.roles
+
+    @property
+    def is_swci_lead(self) -> bool:
+        return "swci_lead" in self.roles
+
+    @property
     def sees_all_risks(self) -> bool:
-        return self.can("risk.read_all")
+        return self.can("risk.read_all") and self.stream is None

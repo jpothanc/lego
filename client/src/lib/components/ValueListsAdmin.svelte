@@ -270,8 +270,8 @@
             {#each shown as r, i (r.id)}
               <tr class:inactive={!r.active}>
                 {#if src.reorder}
-                  <td class="ord"><button class="mv" disabled={busy || !!q || i === 0} onclick={() => move(r, -1)} aria-label="Move up">▲</button>
-                    <button class="mv" disabled={busy || !!q || i === shown.length - 1} onclick={() => move(r, 1)} aria-label="Move down">▼</button></td>
+                  <td class="ord"><button class="mv" disabled={busy || !!q || i === 0} onclick={() => move(r, -1)} aria-label="Move up"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="m6 15 6-6 6 6" /></svg></button>
+                    <button class="mv" disabled={busy || !!q || i === shown.length - 1} onclick={() => move(r, 1)} aria-label="Move down"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="m6 9 6 6 6-6" /></svg></button></td>
                 {/if}
                 {#if src.hasColor}
                   <td class="c"><label class="sw" style="background:{r.color ?? 'transparent'}" title="Change colour">
@@ -296,7 +296,7 @@
                 {#if src.kind !== 'field'}
                   <td class="act"><label class="switch"><input type="checkbox" checked={r.active} onchange={() => update(r, { active: !r.active })} /><span class="track"></span></label></td>
                 {/if}
-                <td class="del"><button class="btn ghost sm danger" onclick={() => remove(r)} aria-label="Delete {r.label}"><Icon name="trash" size={13} /></button></td>
+                <td class="del"><button class="xb" onclick={() => remove(r)} aria-label="Delete {r.label}"><Icon name="trash" size={15} /></button></td>
               </tr>
             {:else}
               <tr><td colspan="8" class="none">{q ? 'No values match.' : 'No values yet — add the first one above.'}</td></tr>
@@ -339,16 +339,12 @@
 
 <style>
   .vl { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 12px; align-items: start; }
-  .nav { padding: 6px; position: sticky; top: calc(var(--header-h) + 12px); max-height: calc(100vh - 140px); overflow: auto; }
-  .g { padding: 10px 8px 4px; font-size: var(--text-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-4); }
-  .nav button { display: flex; justify-content: space-between; align-items: center; width: 100%; padding: 7px 9px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--text-2); font: inherit; font-size: var(--text-md); cursor: pointer; text-align: left; }
-  .nav button:hover { background: var(--bg-3); color: var(--text-1); }
-  .nav button.on { background: var(--nav-active-bg); color: var(--text-1); font-weight: 600; }
-  .nav b { font-size: var(--text-xs); color: var(--text-4); font-weight: 600; background: var(--bg-3); border-radius: 999px; padding: 1px 7px; }
+  .nav { padding: 10px; position: sticky; top: calc(var(--header-h) + 12px); max-height: calc(100vh - 140px); overflow: auto; }
+  .g { padding: 12px 10px 5px; font-size: var(--text-sm); font-weight: 600; color: var(--text-4); } .nav button { display: flex; justify-content: space-between; align-items: center; width: 100%; padding: 9px 11px; border: 0; border-radius: 12px; background: none; color: var(--text-2); font: inherit; font-weight: 550; cursor: pointer; text-align: left; transition: background .12s; } .nav button:hover { background: var(--row-hover); color: var(--text-1); } .nav button.on { background: var(--wash); color: var(--text-1); font-weight: 650; } .nav b { font-size: var(--text-sm); color: var(--text-4); font-weight: 600; font-variant-numeric: tabular-nums; }
   .newlist { margin-top: 8px; color: var(--accent) !important; justify-content: flex-start !important; gap: 6px; }
-  .main header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 14px 16px 10px; flex-wrap: wrap; }
+  .main header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 20px 20px 14px; flex-wrap: wrap; }
   .main header p { margin: 3px 0 0; max-width: 620px; }
-  .addrow { display: flex; align-items: center; gap: 6px; padding: 10px 16px; background: var(--bg-2); border-top: 1px solid var(--border-1); border-bottom: 1px solid var(--border-1); flex-wrap: wrap; }
+  .addrow { display: flex; align-items: center; gap: 8px; margin: 0 16px 12px; padding: 8px; border-radius: 17px; background: var(--wash-2); flex-wrap: wrap; }
   .addrow.busy { opacity: 0.7; }
   .addrow .v { width: 150px; }
   .addrow .l { flex: 1 1 220px; }
@@ -357,7 +353,7 @@
   .infull .tbl { max-height: calc(100vh - 230px); }
   table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--text-md); }
   th { position: sticky; top: 0; z-index: 1; text-align: left; padding: 8px 10px; background: var(--bg-1); border-bottom: 1px solid var(--border-2); color: var(--text-3); font-size: var(--text-sm); font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
-  td { padding: 4px 10px; border-bottom: 1px solid var(--border-1); vertical-align: middle; }
+  td { padding: 7px 10px; border-bottom: 1px solid var(--line-soft); vertical-align: middle; } td:first-child, th:first-child { padding-left: 20px; } tbody tr:last-child td { border-bottom: 0; }
   tr:hover td { background: var(--row-hover); }
   tr.inactive td { opacity: 0.5; }
   .ord { width: 64px; white-space: nowrap; }
@@ -367,8 +363,7 @@
   .ex2 { width: 260px; }
   .act { width: 70px; }
   .del { width: 44px; text-align: right; }
-  .mv { width: 22px; height: 22px; border: 1px solid transparent; border-radius: 3px; background: none; color: var(--text-4); cursor: pointer; font-size: 9px; }
-  .mv:hover:not(:disabled) { border-color: var(--border-2); color: var(--text-1); background: var(--bg-1); }
+  .mv { display: inline-grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 9px; background: none; color: var(--text-4); cursor: pointer; } .mv:hover:not(:disabled) { color: var(--text-1); background: var(--wash); }
   .mv:disabled { opacity: 0.25; cursor: default; }
   .cell { width: 100%; height: 28px; border-color: transparent; background: transparent; padding: 3px 7px; }
   .cell:hover { border-color: var(--border-2); background: var(--bg-1); }
@@ -377,7 +372,7 @@
   .sw { position: relative; display: inline-block; width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--bg-1); box-shadow: 0 0 0 1px var(--border-3); cursor: pointer; flex: none; }
   .sw input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; padding: 0; border: 0; }
   .flag { height: 22px; padding: 0 8px; margin-right: 4px; border-radius: 999px; border: 1px solid var(--border-2); background: none; color: var(--text-3); font: inherit; font-size: var(--text-sm); cursor: pointer; }
-  .flag.on { background: var(--text-1); color: var(--bg-1); border-color: var(--text-1); }
+  .flag.on { background: var(--sel); color: var(--sel-fg); border-color: var(--sel); }
   .switch { position: relative; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
   .switch input { position: absolute; opacity: 0; width: 0; height: 0; }
   .track { width: 32px; height: 18px; border-radius: 999px; background: var(--border-3); position: relative; transition: background 0.15s; flex: none; }
@@ -385,6 +380,7 @@
   .switch input:checked + .track { background: var(--accent-strong); }
   .switch input:checked + .track::after { transform: translateX(14px); }
   .switch input:focus-visible + .track { box-shadow: 0 0 0 3px var(--accent-glow); }
+  .xb { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--text-4); cursor: pointer; } .xb:hover { background: var(--error-soft); color: var(--error); }
   .none { text-align: center; color: var(--text-4); padding: 24px !important; }
   textarea { width: 100%; }
   .form { display: flex; flex-direction: column; gap: 12px; }

@@ -14,13 +14,13 @@ from app.db.engine import Database
 from app.db.tables import application, risk, risk_application
 from app.domain.fields import validate_attributes
 from app.security.principal import Principal
-from app.services import audit
+from app.services import audit, streams
 from app.services.analytics import Analytics
 from app.services.meta_service import load_lookups
 from app.services.risk_query import RiskFilters, build_conditions, scope_condition, where_or_true
 
 CORE = ("swci", "name", "description", "owner", "engineering_team", "business_area", "region",
-        "criticality", "lifecycle", "stream_id")
+        "criticality", "lifecycle", "stream_id", "crew")
 SWCI_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,59}$")
 SORTS = {"swci": application.c.swci, "name": application.c.name, "owner": application.c.owner,
          "region": application.c.region, "business_area": application.c.business_area}
@@ -79,6 +79,9 @@ class ApplicationService:
                 conds.append(application.c.stream_id.is_(None))
             elif stream and stream.isdigit():
                 conds.append(application.c.stream_id == int(stream))
+            own = streams.profiles(p)
+            if own is not None:
+                conds.append(own)
             where = and_(true(), *conds)
             total = conn.execute(select(func.count()).select_from(application).where(where)).scalar()
             desc = sort.startswith("-")
@@ -103,8 +106,8 @@ class ApplicationService:
                     d[k] = int(d[k] or 0)
                 items.append(d)
             facets = {
-                "regions": sorted({r[0] for r in conn.execute(select(application.c.region).distinct()) if r[0]}),
-                "business_areas": sorted({r[0] for r in conn.execute(select(application.c.business_area).distinct()) if r[0]}),
+                "regions": sorted({r[0] for r in conn.execute(select(application.c.region).where(*([] if own is None else [own])).distinct()) if r[0]}),
+                "business_areas": sorted({r[0] for r in conn.execute(select(application.c.business_area).where(*([] if own is None else [own])).distinct()) if r[0]}),
             }
             return {"items": items, "total": total, "page": page, "page_size": page_size, "facets": facets}
 

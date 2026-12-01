@@ -36,7 +36,7 @@
   .fs { min-width: 0; }
   .fs.full {
     position: fixed; inset: 0; z-index: 35; display: flex; flex-direction: column;
-    background: var(--bg-0); border-top: 3px solid var(--accent-strong); animation: grow 0.14s ease-out;
+    background: var(--bg-0); animation: grow 0.14s ease-out;
   }
   @keyframes grow { from { opacity: 0; transform: scale(0.985); } }
   .bar { display: flex; align-items: center; gap: 10px; padding: 10px 18px; border-bottom: 1px solid var(--border-1); background: var(--bg-1); }

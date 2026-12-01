@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { viewAsHeaders } from '$lib/viewas';
   // Bulk import: drop a file (or paste cells from Excel) → check the mapping
   // and preview → import. Nothing is written until "Import".
   import { api, ApiError } from '$lib/api';
@@ -45,7 +46,7 @@
     const fd = new FormData();
     fd.append('file', file);
     try {
-      const res = await fetch(api.href('/api/v1/imports/parse'), { method: 'POST', body: fd });
+      const res = await fetch(api.href('/api/v1/imports/parse'), { method: 'POST', headers: viewAsHeaders(), body: fd });
       const json = await res.json();
       if (!res.ok) throw new ApiError(res.status, json?.error?.code ?? 'error', json?.error?.message ?? 'Upload failed', json?.error?.details, null);
       filename = json.filename; headers = json.headers; rows = json.rows; mapping = json.mapping; targets = json.targets;
@@ -261,7 +262,7 @@
   .steps span { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--border-3); font-size: var(--text-xs); font-weight: 700; }
   .steps li.on { color: var(--text-1); font-weight: 600; }
   .steps li.on span { background: var(--accent-strong); border-color: var(--accent-strong); color: #fff; }
-  .steps li.done span { background: var(--text-1); border-color: var(--text-1); color: var(--bg-1); }
+  .steps li.done span { background: var(--mark); border-color: var(--mark); color: var(--mark-fg); }
   .banner { display: flex; align-items: center; gap: 8px; padding: 10px 12px; margin-bottom: 12px; border-radius: var(--radius-md); background: var(--error-soft); color: var(--error); font-size: var(--text-md); }
   .up-grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 12px; margin-bottom: 14px; }
   .drop { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 240px; padding: 24px; text-align: center; cursor: pointer; border: 2px dashed var(--border-2); color: var(--text-2); }

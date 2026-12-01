@@ -1,0 +1,146 @@
+﻿id,initiative_id,application_id,stream_id,risk_id,status,owner,due_date,key_value,attributes,external_status,external_checked_at,external_checked_by,external_note,created_at,created_by,updated_at,updated_by,version
+61,10,16,,,todo,,2026-12-16,svc_ordrtr_db,"{""account"": ""svc_ordrtr_db"", ""system"": ""Oracle ORDPRD1"", ""account_type"": ""Database"", ""environment"": ""PROD"", ""last_rotated"": ""2025-12-16"", ""expires_on"": ""2026-12-16"", ""vaulted"": false, ""password_age_days"": 350}",,,,,2026-11-30 19:45:31,dev.admin,2026-11-30 19:45:31,dev.admin,1
+62,10,16,,,todo,,2026-12-21,svc_ordrtr_mq,"{""account"": ""svc_ordrtr_mq"", ""system"": ""IBM MQ"", ""account_type"": ""Service"", ""environment"": ""PROD"", ""last_rotated"": ""2026-02-04"", ""expires_on"": ""2026-12-21"", ""vaulted"": true, ""password_age_days"": 300}",,,,,2026-11-30 19:45:31,dev.admin,2026-11-30 19:45:31,dev.admin,1
+63,10,17,,,done,,2026-12-05,svc_sog_app,"{""account"": ""svc_sog_app"", ""system"": ""Gateway hosts"", ""account_type"": ""Application"", ""environment"": ""PROD"", ""last_rotated"": ""2025-12-05"", ""expires_on"": ""2026-12-05"", ""vaulted"": false, ""password_age_days"": 361}",closed,2026-12-01 05:55:46,b.lee,verified,2026-11-30 19:45:31,dev.admin,2026-12-01 05:55:49,b.lee,3
+64,10,18,,,todo,,2026-12-26,svc_mdh_feed,"{""account"": ""svc_mdh_feed"", ""system"": ""Feed handlers"", ""account_type"": ""Service"", ""environment"": ""PROD"", ""last_rotated"": ""2025-12-26"", ""expires_on"": ""2026-12-26"", ""vaulted"": true, ""password_age_days"": 340}",,,,,2026-11-30 19:45:31,dev.admin,2026-11-30 19:45:31,dev.admin,1
+65,10,18,,,todo,,2026-12-02,svc_mdh_uat,"{""account"": ""svc_mdh_uat"", ""system"": ""Feed handlers"", ""account_type"": ""Service"", ""environment"": ""UAT"", ""last_rotated"": ""2025-12-01"", ""expires_on"": ""2026-12-02"", ""vaulted"": false, ""password_age_days"": 365}",,,,,2026-11-30 19:45:31,dev.admin,2026-11-30 19:45:31,dev.admin,1
+66,10,19,,,todo,,2026-12-11,svc_settle_db,"{""account"": ""svc_settle_db"", ""system"": ""SQL Server STLPRD"", ""account_type"": ""Database"", ""environment"": ""PROD"", ""last_rotated"": ""2025-12-11"", ""expires_on"": ""2026-12-11"", ""vaulted"": true, ""password_age_days"": 355}",,,,,2026-11-30 19:45:31,dev.admin,2026-11-30 19:45:31,dev.admin,1
+67,10,20,,,todo,,2027-01-05,svc_ra_batch,"{""account"": ""svc_ra_batch"", ""system"": ""Control-M"", ""account_type"": ""Service"", ""environment"": ""PROD"", ""last_rotated"": ""2026-01-05"", ""expires_on"": ""2027-01-05"", ""vaulted"": false, ""password_age_days"": 330}",,,,,2026-11-30 19:45:31,dev.admin,2026-11-30 19:45:31,dev.admin,1
+68,11,16,,,todo,,2026-12-11,aff-101,"{""reference"": ""AFF-101"", ""review"": ""User access review"", ""period"": ""FY2026"", ""last_affirmed"": ""2025-12-02"", ""scheduled_for"": ""2026-12-11"", ""evidence_needed"": true, ""what_to_affirm"": ""Every user and role on the list still needs access""}",,,,,2026-11-30 19:45:31,dev.admin,2026-11-30 19:45:31,dev.admin,1
+69,11,16,,,todo,,2026-12-18,aff-102,"{""reference"": ""AFF-102"", ""review"": ""Disaster recovery plan"", ""period"": ""FY2026"", ""last_affirmed"": ""2025-12-16"", ""scheduled_for"": ""2026-12-18"", ""evidence_needed"": false, ""what_to_affirm"": ""The recovery plan and contacts are current""}",,,,,2026-11-30 19:45:31,dev.admin,2026-11-30 19:45:31,dev.admin,1
+70,11,17,,,todo,,2026-12-11,aff-201,"{""reference"": ""AFF-201"", ""review"": ""User access review"", ""period"": ""FY2026"", ""last_affirmed"": ""2025-12-02"", ""scheduled_for"": ""2026-12-11"", ""evidence_needed"": true, ""what_to_affirm"": ""Every user and role on the list still needs access""}",,,,,2026-11-30 19:45:31,dev.admin,2026-11-30 19:45:31,dev.admin,1
+71,11,18,,,todo,,2026-12-15,aff-301,"{""reference"": ""AFF-301"", ""review"": ""Data classification"", ""period"": ""FY2026"", ""last_affirmed"": ""2025-12-26"", ""scheduled_for"": ""2026-12-15"", ""evidence_needed"": false, ""what_to_affirm"": ""Data held is still classified correctly""}",,,,,2026-11-30 19:45:31,dev.admin,2026-11-30 19:45:31,dev.admin,1
+72,11,19,,,todo,,2026-12-11,aff-401,"{""reference"": ""AFF-401"", ""review"": ""User access review"", ""period"": ""FY2026"", ""last_affirmed"": ""2025-12-02"", ""scheduled_for"": ""2026-12-11"", ""evidence_needed"": true, ""what_to_affirm"": ""Every user and role on the list still needs access""}",,,,,2026-11-30 19:45:31,dev.admin,2026-11-30 19:45:31,dev.admin,1
+73,11,19,,,todo,,2026-12-21,aff-402,"{""reference"": ""AFF-402"", ""review"": ""Third-party inventory"", ""period"": ""FY2026"", ""last_affirmed"": ""2026-01-05"", ""scheduled_for"": ""2026-12-21"", ""evidence_needed"": false, ""what_to_affirm"": ""The vendor list is complete""}",,,,,2026-11-30 19:45:31,dev.admin,2026-11-30 19:45:31,dev.admin,1
+74,11,20,,,todo,,2026-12-18,aff-501,"{""reference"": ""AFF-501"", ""review"": ""Disaster recovery plan"", ""period"": ""FY2026"", ""last_affirmed"": ""2025-12-11"", ""scheduled_for"": ""2026-12-18"", ""evidence_needed"": false, ""what_to_affirm"": ""The recovery plan and contacts are current""}",,,,,2026-11-30 19:45:31,dev.admin,2026-11-30 19:45:31,dev.admin,1
+75,12,16,,,todo,,2027-03-01,ordrtr-esx-01,"{""asset"": ""ordrtr-esx-01"", ""product"": ""VMware vSphere"", ""version"": ""7.0 U3"", ""replacement"": ""OpenShift Virtualization"", ""migration_wave"": ""Wave 1"", ""licences"": 32, ""licence_ends"": ""2027-03-01"", ""plan"": ""https://example.com/plan/1001""}",,,,,2026-11-30 19:45:31,dev.admin,2026-11-30 19:45:31,dev.admin,1
+76,12,17,,,todo,,2027-03-01,sog-tanzu-prd,"{""asset"": ""sog-tanzu-prd"", ""product"": ""Tanzu"", ""version"": ""2.4"", ""replacement"": ""AKS"", ""migration_wave"": ""Wave 1"", ""licences"": 16, ""licence_ends"": ""2027-03-01""}",,,,,2026-11-30 19:45:31,dev.admin,2026-11-30 19:45:31,dev.admin,1
+77,12,18,,,todo,,2027-03-31,mdh-esx-04,"{""asset"": ""mdh-esx-04"", ""product"": ""VMware vSphere"", ""version"": ""8.0"", ""replacement"": ""OpenShift Virtualization"", ""migration_wave"": ""Wave 2"", ""licences"": 64, ""licence_ends"": ""2027-03-31"", ""plan"": ""https://example.com/plan/1003""}",,,,,2026-11-30 19:45:31,dev.admin,2026-11-30 19:45:31,dev.admin,1
+78,12,19,,,todo,,2027-03-31,settle-autosys,"{""asset"": ""settle-autosys"", ""product"": ""CA Workload Automation"", ""version"": ""12.1"", ""replacement"": ""Control-M"", ""migration_wave"": ""Wave 2"", ""licences"": 1, ""licence_ends"": ""2027-03-31""}",,,,,2026-11-30 19:45:31,dev.admin,2026-11-30 19:45:31,dev.admin,1
+79,12,20,,,todo,,2027-01-30,ra-sep-agents,"{""asset"": ""ra-sep-agents"", ""product"": ""Symantec Endpoint"", ""version"": ""14.3"", ""replacement"": ""Defender for Endpoint"", ""migration_wave"": ""Wave 1"", ""licences"": 40, ""licence_ends"": ""2027-01-30""}",,,,,2026-11-30 19:45:31,dev.admin,2026-11-30 19:45:31,dev.admin,1
+80,12,20,,,todo,,2027-01-30,ra-esx-old,"{""asset"": ""ra-esx-old"", ""product"": ""VMware vSphere"", ""version"": ""6.7"", ""replacement"": ""Decommission"", ""migration_wave"": ""Wave 1"", ""licences"": 8, ""licence_ends"": ""2027-01-30""}",,,,,2026-11-30 19:45:31,dev.admin,2026-11-30 19:45:31,dev.admin,1
+81,14,16,,,done,,2025-07-13,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+82,14,16,,,done,,2025-07-25,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+83,14,16,,,done,,2025-08-06,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+84,14,16,,,done,,2025-08-18,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+85,14,16,,,done,,2025-10-13,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+86,14,16,,,done,,2025-10-25,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+87,14,16,,,done,,2025-11-06,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+88,14,16,,,done,,2025-11-18,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+89,14,16,,,done,,2026-01-13,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+90,14,16,,,done,,2026-01-25,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+91,14,16,,,done,,2026-02-06,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+92,14,16,,,done,,2026-02-18,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+93,14,16,,,done,,2026-04-13,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+94,14,16,,,done,,2026-04-25,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+95,14,16,,,done,,2026-05-07,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+96,14,16,,,done,,2026-05-19,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+97,14,16,,,done,,2026-05-31,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+98,14,16,,,done,,2026-07-13,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+99,14,16,,,done,,2026-07-25,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+100,14,16,,,done,,2026-08-06,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+101,14,16,,,done,,2026-08-18,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+102,14,17,,,done,,2025-07-13,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+103,14,17,,,done,,2025-07-25,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+104,14,17,,,done,,2025-08-06,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+105,14,17,,,done,,2025-10-13,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+106,14,17,,,done,,2025-10-25,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+107,14,17,,,done,,2025-11-06,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+108,14,17,,,done,,2025-11-18,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+109,14,17,,,done,,2026-01-13,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+110,14,17,,,done,,2026-01-25,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+111,14,17,,,done,,2026-02-06,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+112,14,17,,,done,,2026-02-18,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+113,14,17,,,done,,2026-04-13,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+114,14,17,,,done,,2026-04-25,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+115,14,17,,,done,,2026-05-07,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+116,14,17,,,done,,2026-05-19,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+117,14,17,,,done,,2026-07-13,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+118,14,17,,,done,,2026-07-25,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+119,14,17,,,done,,2026-08-06,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+120,14,17,,,done,,2026-08-18,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+121,14,18,,,done,,2025-07-13,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+122,14,18,,,done,,2025-07-25,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+123,14,18,,,done,,2025-08-06,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+124,14,18,,,done,,2025-08-18,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+125,14,18,,,done,,2025-10-13,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+126,14,18,,,done,,2025-10-25,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+127,14,18,,,done,,2025-11-06,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+128,14,18,,,done,,2026-01-13,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+129,14,18,,,done,,2026-01-25,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+130,14,18,,,done,,2026-02-06,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+131,14,18,,,done,,2026-02-18,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+132,14,18,,,done,,2026-04-13,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+133,14,18,,,done,,2026-04-25,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+134,14,18,,,done,,2026-05-07,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+135,14,18,,,done,,2026-05-19,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+136,14,18,,,done,,2026-07-13,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+137,14,18,,,done,,2026-07-25,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+138,14,18,,,done,,2026-08-06,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+139,14,18,,,done,,2026-08-18,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+140,14,19,,,done,,2025-07-13,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+141,14,19,,,done,,2025-07-25,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+142,14,19,,,done,,2025-08-06,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+143,14,19,,,done,,2025-10-13,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+144,14,19,,,done,,2025-10-25,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+145,14,19,,,done,,2025-11-06,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+146,14,19,,,done,,2025-11-18,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+147,14,19,,,done,,2026-01-13,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+148,14,19,,,done,,2026-01-25,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+149,14,19,,,done,,2026-02-06,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+150,14,19,,,done,,2026-02-18,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+151,14,19,,,done,,2026-04-13,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+152,14,19,,,done,,2026-04-25,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+153,14,19,,,done,,2026-05-07,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+154,14,19,,,done,,2026-05-19,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+155,14,19,,,done,,2026-07-13,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+156,14,19,,,done,,2026-07-25,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+157,14,19,,,done,,2026-08-06,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+158,14,19,,,done,,2026-08-18,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+159,14,20,,,done,,2025-07-13,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+160,14,20,,,done,,2025-07-25,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+161,14,20,,,done,,2025-10-13,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+162,14,20,,,done,,2025-10-25,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+163,14,20,,,done,,2026-01-13,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+164,14,20,,,done,,2026-01-25,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+165,14,20,,,done,,2026-02-06,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+166,14,20,,,done,,2026-02-18,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+167,14,20,,,done,,2026-04-13,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+168,14,20,,,done,,2026-04-25,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+169,14,20,,,done,,2026-05-07,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+170,14,20,,,done,,2026-07-13,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+171,14,20,,,done,,2026-07-25,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+172,14,20,,,done,,2026-08-06,,{},,,,,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+173,14,21,,,done,,2025-07-13,,{},,,,,2026-12-01 06:48:02,system:demo,2026-12-01 06:48:02,system:demo,1
+174,14,21,,,done,,2025-07-25,,{},,,,,2026-12-01 06:48:02,system:demo,2026-12-01 06:48:02,system:demo,1
+175,14,21,,,done,,2025-08-06,,{},,,,,2026-12-01 06:48:02,system:demo,2026-12-01 06:48:02,system:demo,1
+176,14,21,,,done,,2025-08-18,,{},,,,,2026-12-01 06:48:02,system:demo,2026-12-01 06:48:02,system:demo,1
+177,14,21,,,done,,2025-10-13,,{},,,,,2026-12-01 06:48:02,system:demo,2026-12-01 06:48:02,system:demo,1
+178,14,21,,,done,,2025-10-25,,{},,,,,2026-12-01 06:48:02,system:demo,2026-12-01 06:48:02,system:demo,1
+179,14,21,,,done,,2025-11-06,,{},,,,,2026-12-01 06:48:02,system:demo,2026-12-01 06:48:02,system:demo,1
+180,14,21,,,done,,2025-11-18,,{},,,,,2026-12-01 06:48:02,system:demo,2026-12-01 06:48:02,system:demo,1
+181,14,21,,,done,,2026-01-13,,{},,,,,2026-12-01 06:48:02,system:demo,2026-12-01 06:48:02,system:demo,1
+182,14,21,,,done,,2026-01-25,,{},,,,,2026-12-01 06:48:02,system:demo,2026-12-01 06:48:02,system:demo,1
+183,14,21,,,done,,2026-02-06,,{},,,,,2026-12-01 06:48:02,system:demo,2026-12-01 06:48:02,system:demo,1
+184,14,21,,,done,,2026-02-18,,{},,,,,2026-12-01 06:48:02,system:demo,2026-12-01 06:48:02,system:demo,1
+185,14,21,,,done,,2026-04-13,,{},,,,,2026-12-01 06:48:02,system:demo,2026-12-01 06:48:02,system:demo,1
+186,14,21,,,done,,2026-04-25,,{},,,,,2026-12-01 06:48:02,system:demo,2026-12-01 06:48:02,system:demo,1
+187,14,21,,,done,,2026-05-07,,{},,,,,2026-12-01 06:48:02,system:demo,2026-12-01 06:48:02,system:demo,1
+188,14,21,,,done,,2026-05-19,,{},,,,,2026-12-01 06:48:02,system:demo,2026-12-01 06:48:02,system:demo,1
+189,14,21,,,done,,2026-07-13,,{},,,,,2026-12-01 06:48:02,system:demo,2026-12-01 06:48:02,system:demo,1
+190,14,21,,,done,,2026-07-25,,{},,,,,2026-12-01 06:48:02,system:demo,2026-12-01 06:48:02,system:demo,1
+191,14,21,,,done,,2026-08-06,,{},,,,,2026-12-01 06:48:02,system:demo,2026-12-01 06:48:02,system:demo,1
+192,14,21,,,done,,2026-08-18,,{},,,,,2026-12-01 06:48:02,system:demo,2026-12-01 06:48:02,system:demo,1
+193,14,21,,,done,,2026-10-13,,{},,,,,2026-12-01 06:48:02,system:demo,2026-12-01 06:48:02,system:demo,1
+194,14,21,,,done,,2026-10-25,,{},,,,,2026-12-01 06:48:02,system:demo,2026-12-01 06:48:02,system:demo,1
+195,14,21,,,done,,2026-11-06,,{},,,,,2026-12-01 06:48:02,system:demo,2026-12-01 06:48:02,system:demo,1
+203,16,22,,,todo,,2026-12-13,pci-014,"{""finding"": ""PCI-014"", ""requirement"": ""10 Logging"", ""component"": ""payhub-api"", ""raised_on"": ""2026-10-02"", ""fix_by"": ""2026-12-13"", ""compensating_control"": false}",,,,,2026-12-01 11:02:13,dev.admin,2026-12-01 11:02:13,dev.admin,1
+204,16,22,,,todo,,2026-12-31,pci-021,"{""finding"": ""PCI-021"", ""requirement"": ""8 Access"", ""component"": ""payhub-admin"", ""raised_on"": ""2026-10-17"", ""fix_by"": ""2026-12-31"", ""compensating_control"": true}",,,,,2026-12-01 11:02:13,dev.admin,2026-12-01 11:02:13,dev.admin,1
+205,16,23,,,todo,,2026-12-21,pci-017,"{""finding"": ""PCI-017"", ""requirement"": ""6 Secure software"", ""component"": ""swift-adapter"", ""raised_on"": ""2026-10-02"", ""fix_by"": ""2026-12-21"", ""compensating_control"": false}",,,,,2026-12-01 11:02:13,dev.admin,2026-12-01 11:02:13,dev.admin,1
+206,16,24,,,todo,,2026-12-07,pci-009,"{""finding"": ""PCI-009"", ""requirement"": ""3 Stored data"", ""component"": ""card-vault"", ""raised_on"": ""2026-09-17"", ""fix_by"": ""2026-12-07"", ""compensating_control"": false}",,,,,2026-12-01 11:02:13,dev.admin,2026-12-01 11:02:13,dev.admin,1
+207,16,24,,,todo,,2027-01-05,pci-023,"{""finding"": ""PCI-023"", ""requirement"": ""8 Access"", ""component"": ""card-vault"", ""raised_on"": ""2026-10-22"", ""fix_by"": ""2027-01-05"", ""compensating_control"": false}",,,,,2026-12-01 11:02:13,dev.admin,2026-12-01 11:02:13,dev.admin,1
+208,16,25,,,todo,,2026-12-26,pci-019,"{""finding"": ""PCI-019"", ""requirement"": ""10 Logging"", ""component"": ""fraud-rules"", ""raised_on"": ""2026-10-12"", ""fix_by"": ""2026-12-26"", ""compensating_control"": false}",,,,,2026-12-01 11:02:14,dev.admin,2026-12-01 11:02:14,dev.admin,1
+209,17,22,,,todo,,2027-03-01,payhub-batch,"{""service"": ""payhub-batch"", ""runs_on"": ""WebLogic"", ""target"": ""Java 21"", ""support_ends"": ""2027-03-01"", ""tests_ready"": false}",,,,,2026-12-01 11:02:14,dev.admin,2026-12-01 11:02:14,dev.admin,1
+210,17,23,,,todo,,2027-02-14,swift-router,"{""service"": ""swift-router"", ""runs_on"": ""Tomcat"", ""target"": ""Java 17"", ""started_on"": ""2026-11-21"", ""support_ends"": ""2027-02-14"", ""tests_ready"": true}",,,,,2026-12-01 11:02:14,dev.admin,2026-12-01 11:02:14,dev.admin,1
+211,17,24,,,todo,,2027-01-30,card-auth-core,"{""service"": ""card-auth-core"", ""runs_on"": ""Spring Boot"", ""target"": ""Java 21"", ""started_on"": ""2026-11-11"", ""support_ends"": ""2027-01-30"", ""tests_ready"": true}",,,,,2026-12-01 11:02:14,dev.admin,2026-12-01 11:02:14,dev.admin,1
+212,17,25,,,todo,,2027-02-19,fraud-legacy,"{""service"": ""fraud-legacy"", ""runs_on"": ""WebLogic"", ""target"": ""Decommission"", ""support_ends"": ""2027-02-19"", ""tests_ready"": false}",,,,,2026-12-01 11:02:14,dev.admin,2026-12-01 11:02:14,dev.admin,1

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import DatePicker from '$lib/components/DatePicker.svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { api, ApiError } from '$lib/api';
@@ -492,7 +493,7 @@
       <div class="field">
         <span>{tr.requires_approval ? 'Accepted until' : 'Until'} <span class="req">*</span> <span class="muted small">· then it comes back for review automatically</span></span>
         <div class="row wrap">
-          <input type="date" bind:value={trExpires} min={plusDays(1)} max={plusDays(730)} class:invalid={!!trErr.expires_on} style="width:160px" />
+          <span style="display:block;width:180px;margin-top:6px"><DatePicker bind:value={trExpires} min={plusDays(1)} max={plusDays(730)} label="End date" invalid={!!trErr.expires_on} /></span>
           {#each [[30, '30 days'], [90, '3 months'], [180, '6 months'], [365, '1 year']] as [n, l]}
             <button type="button" class="btn sm ghost" class:on={trExpires === plusDays(n as number)} onclick={() => (trExpires = plusDays(n as number))}>{l}</button>
           {/each}

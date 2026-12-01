@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import re
 from datetime import timedelta
 from typing import Any
 
@@ -27,6 +28,7 @@ from app.services.email_group_service import EmailGroupService
 from app.db.notify_seed import install_notifications
 from app.security.principal import Principal
 from app.services import audit
+from app.services.mail_queue import record
 from app.services.notify_channels import EmailChannelSettings, TeamsChannelSettings, send_email, send_teams
 
 RECIPIENT_ROLES = ("remediation_owner", "risk_owner", "application_owner")
@@ -45,6 +47,12 @@ def _jlist(raw: Any) -> list:
         return v if isinstance(v, list) else []
     except (TypeError, json.JSONDecodeError):
         return []
+
+
+MAIL_FLAGS = ("mail_initiative", "mail_work", "mail_reminders")
+MAIL_DAYS = {"remind_before": (0, 60), "remind_every": (1, 30), "remind_late_every": (0, 30)}
+URL_RE = re.compile(r"https?://[^\s\"'<>?#]+")
+FROM_RE = re.compile(r"[^@\s<>]+@[^@\s<>]+")
 
 
 def _rule_out(r: RowMapping) -> dict:
@@ -69,6 +77,9 @@ def _settings_out(r: RowMapping) -> dict:
         "from_address": r["from_address"] or "",
         "teams_enabled": bool(r["teams_enabled"]),
         "teams_webhook_set": bool(r["teams_webhook_url"]),
+        **{k: bool(r[k]) for k in MAIL_FLAGS}, **{k: r[k] for k in MAIL_DAYS},
+        # Set on the server: wins over what is saved here.
+        "base_url_env": (os.environ.get("LEGO_BASE_URL") or "").rstrip("/") or None,
         "version": r["version"],
         "updated_at": r["updated_at"].isoformat() + "Z" if r["updated_at"] else None,
     }
@@ -100,9 +111,18 @@ class NotifyService:
             if "version" in payload and int(payload["version"]) != int(cur["version"]):
                 raise Conflict("Notification settings changed. Reload and try again.")
             vals: dict[str, Any] = {}
-            for k in ("enabled", "base_url", "email_enabled", "sendmail_path", "from_address", "teams_enabled"):
-                if k in payload:
-                    vals[k] = payload[k]
+            for k in ("enabled", "base_url", "email_enabled", "sendmail_path", "from_address", "teams_enabled", *MAIL_FLAGS, *MAIL_DAYS):
+                if payload.get(k) is not None:
+                    vals[k] = payload[k].strip() if isinstance(payload[k], str) else payload[k]
+            errs = [field_error(k, "%d to %d" % (lo, hi)) for k, (lo, hi) in MAIL_DAYS.items() if k in vals and not lo <= vals[k] <= hi]
+            if vals.get("base_url"):
+                vals["base_url"] = vals["base_url"].rstrip("/")
+                if not URL_RE.fullmatch(vals["base_url"]) or len(vals["base_url"]) > 300:
+                    errs.append(field_error("base_url", "An address like https://lego.example.com"))
+            if vals.get("from_address") and not FROM_RE.fullmatch(vals["from_address"]):
+                errs.append(field_error("from_address", "An address like lego@example.com"))
+            if errs:
+                raise ValidationFailed("Please fix the highlighted fields.", errs)
             if "sendmail_path" in vals:
                 vals["sendmail_path"] = (vals["sendmail_path"] or "").strip() or "/usr/sbin/sendmail"
             if "teams_webhook_url" in payload:
@@ -476,6 +496,7 @@ class NotifyService:
                 if not dry_run:
                     send_email(cfg, to=[email], subject=subject, body=body)
                     status = "sent"
+                    record(conn, "risk", [email], subject, actor, refs=[r["id"] for r in items], body=body)
                 for r in items:
                     self._log(conn, rule_key=rule["rule_key"], risk_id=r["id"], recipient=email,
                               channel="email", status=status, detail=detail, cid=cid)
@@ -490,6 +511,7 @@ class NotifyService:
             except Exception as exc:  # noqa: BLE001 — isolate per recipient
                 failed += 1
                 detail = str(exc)[:500]
+                record(conn, "risk", [email], subject, actor, refs=[r["id"] for r in items], ok=False, detail=detail, body=body)
                 for r in items:
                     self._log(conn, rule_key=rule["rule_key"], risk_id=r["id"], recipient=email,
                               channel="email", status="failed", detail=detail, cid=cid)

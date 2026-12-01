@@ -23,6 +23,8 @@ ENTITY_LABELS = {
     "notification_setting": "Notification settings", "notification_rule": "Notification rule",
     "email_group": "Email group",
     "report_template": "Report template", "report_schedule": "Report schedule",
+    "email": "Email", "initiative": "Initiative", "initiative_item": "Initiative row", "initiative_schema": "Columns", "schema_template": "Column template",
+    "work_priority": "Prioritised item", "swci_score": "Score", "team": "Stream", "mail": "Email",
 }
 MAX_PAGE = 500
 

@@ -1,0 +1,8 @@
+﻿code,label,description,sort_order,active
+AUDIT,Audit finding,Internal or external audit issues,20,yes
+CYBER,Cybersecurity,"Vulnerabilities, access control, exposure",0,yes
+DATA,Data management,"Data quality, retention, lineage",60,yes
+EOL,End of life,Unsupported software and infrastructure,50,yes
+OPS,Operational,"Resilience, capacity, process",40,yes
+REG,Regulatory,Regulatory obligations and findings,10,yes
+TECHDEBT,Technology debt,Architecture and code health,30,yes

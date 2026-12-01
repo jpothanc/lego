@@ -12,19 +12,20 @@ import threading
 import time
 from datetime import timedelta
 
-from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy import delete, func, insert, select, true, update
 from sqlalchemy.exc import IntegrityError
 
 from app.core.context import utcnow
 from app.core.errors import Conflict, Forbidden, NotFound, Unauthenticated, ValidationFailed, field_error
 from app.core.settings import Settings
 from app.db.engine import Database
-from app.db.tables import app_user, role_permission, team, team_member
+from app.db.tables import app_user, application, role_permission, swci_lead, team, team_member
 from app.security.permissions import (
-    ADMIN_ONLY, ALL_PERMISSIONS, CATALOG, DEFAULT_USER_PERMISSIONS, ROLE_ADMIN, ROLE_LABELS, ROLE_USER, ROLES,
+    ADMIN_ONLY, ALL_PERMISSIONS, CATALOG, DEFAULT_RISK_MEMBER_PERMISSIONS, DEFAULT_USER_PERMISSIONS,
+    ROLE_ADMIN, ROLE_LABELS, ROLE_RISK_MEMBER, ROLE_SWCI, ROLE_USER, ROLES,
 )
 from app.security.principal import Principal
-from app.services import audit
+from app.services import audit, streams
 
 USER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@\-\\]{1,127}$")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -71,7 +72,11 @@ class UserService:
                 return ALL_PERMISSIONS
             if r == ROLE_USER:
                 perms |= self.user_role_permissions()
-            else:  # legacy roles from roles.yaml (dev impersonation / tests)
+            elif r == ROLE_SWCI:
+                pass  # allow-list only; no catalogue permissions
+            elif r == ROLE_RISK_MEMBER:
+                perms |= set(DEFAULT_RISK_MEMBER_PERMISSIONS)
+            else:  # legacy roles, core/settings.py (dev impersonation / tests)
                 perms |= set(self.settings.roles.get(r, []))
         return frozenset(perms)
 
@@ -89,6 +94,9 @@ class UserService:
             uid = headers.get("x-user")
             if not uid:
                 raise Unauthenticated("No authenticated user on the request.")
+            # Development leaves this admin behind in the database; a real sign-in must never become it.
+            if uid.strip().lower() == a.dev_user.lower() and not a.dev_user_anywhere:
+                raise Forbidden("%s only exists on a development machine. Sign in as yourself." % uid, {"reason": "not_registered", "user_id": uid})
         elif a.mode == "entra":
             raise Unauthenticated("Entra ID authentication is not configured on this server yet.")
         else:
@@ -150,6 +158,43 @@ class UserService:
                 select(app_user.c.user_id, app_user.c.display_name).where(app_user.c.active == True)  # noqa: E712
                 .order_by(app_user.c.display_name))]
 
+    def view_as(self) -> list[dict] | None:
+        """People to try Lego as, for the header switch. Only with dev sign-in, where X-User is honoured anyway."""
+        a = self.settings.auth
+        if a.mode != "dev":
+            return None
+        with self.db.read() as conn:
+            lead = {u.lower(): r for u, r in conn.execute(select(team_member.c.user_id, team_member.c.role).where(
+                team_member.c.role.in_(["risk_lead", "stream_lead"])))}
+            rows = conn.execute(select(app_user.c.user_id, app_user.c.display_name, app_user.c.role).where(
+                app_user.c.active == True)).all()  # noqa: E712
+            names = dict(conn.execute(select(team.c.id, team.c.name).where(team.c.active == True)).all())  # noqa: E712
+            sits: dict[str, set] = {}
+            for u, t in conn.execute(select(team_member.c.user_id, team_member.c.team_id)).all() + conn.execute(
+                    select(swci_lead.c.user_id, application.c.stream_id).select_from(
+                        swci_lead.join(application, application.c.id == swci_lead.c.application_id))).all():
+                if t in names:
+                    sits.setdefault(u.lower(), set()).add(names[t])
+        order = {"admin": 0, "risk_lead": 1, "stream_lead": 2, "risk_member": 3, "swci_lead": 4}
+        out = [{"user_id": u, "display_name": n, "role": lead.get(u.lower(), r) if r == "user" else r,
+                "is_default": u.lower() == a.dev_user.lower(),
+                "streams": [] if r == "admin" else sorted(sits.get(u.lower(), ()))} for u, n, r in rows]
+        return sorted(out, key=lambda x: (not x["is_default"], order.get(x["role"], 9), x["display_name"]))
+
+    def risk_members(self, p: Principal, stream_id: int | None = None) -> list[dict]:
+        """Active Risk team people for initiative assignee pickers: of one stream, or of the caller's."""
+        with self.db.read() as conn:
+            seats: dict[str, list] = {}
+            for u, t in conn.execute(select(team_member.c.user_id, team_member.c.team_id)):
+                seats.setdefault(u.lower(), []).append(t)
+            want = None if streams.everything(p) else streams.ids(conn, p)
+            if stream_id:
+                want = {stream_id} if want is None else {stream_id} & want
+            return [x for x in (dict(x, streams=seats.get(x["user_id"].lower(), [])) for x in [{"user_id": r[0], "display_name": r[1]} for r in conn.execute(
+                select(app_user.c.user_id, app_user.c.display_name).where(
+                    app_user.c.active == True, app_user.c.role == ROLE_RISK_MEMBER)  # noqa: E712
+                .order_by(app_user.c.display_name))]) if want is None or want & set(x["streams"])]
+
     # ── admin: users ──────────────────────────────────────────────────
 
     def list(self, p: Principal) -> list[dict]:
@@ -190,7 +235,7 @@ class UserService:
         if creating or "role" in payload:
             role = payload.get("role") or ROLE_USER
             if role not in ROLES:
-                errs.append(field_error("role", "Choose Admin or User"))
+                errs.append(field_error("role", "Choose Admin, User, SWCI lead or Risk team"))
             vals["role"] = role
         if "active" in payload:
             vals["active"] = bool(payload["active"])
@@ -228,6 +273,15 @@ class UserService:
             cur = conn.execute(select(app_user).where(app_user.c.id == user_pk)).mappings().first()
             if not cur:
                 raise NotFound("User not found.")
+            if vals.get("role") in (ROLE_SWCI, ROLE_RISK_MEMBER) and vals["role"] != cur["role"]:
+                names = [r[0] for r in conn.execute(select(team.c.name).select_from(
+                    team_member.join(team, team.c.id == team_member.c.team_id)).where(
+                    team_member.c.user_id == cur["user_id"].lower(), true() if vals["role"] == ROLE_SWCI else team_member.c.role != "member"))]
+                if names:
+                    label = ROLE_LABELS.get(vals["role"], vals["role"])
+                    raise Conflict(("%s is in %s. Remove them from the stream first; a %s is not a stream member." if vals["role"] == ROLE_SWCI else
+                                    "%s leads %s. Make them a member there first; %s people are members of a stream.")
+                                   % (cur["display_name"], ", ".join(names), label))
             losing_admin = vals.get("role", cur["role"]) != ROLE_ADMIN or vals.get("active", True) is False
             if cur["role"] == ROLE_ADMIN and cur["active"] and losing_admin:
                 if cur["user_id"].lower() == p.user_id.lower():
@@ -281,6 +335,13 @@ class UserService:
                 {"key": ROLE_USER, "label": ROLE_LABELS[ROLE_USER], "locked": False, "users": counts.get(ROLE_USER, 0),
                  "description": "Works inside their streams (as stream lead, risk lead or member) and on risks they are named on. Admins choose what Users may do.",
                  "permissions": sorted(user_perms), "defaults": list(DEFAULT_USER_PERMISSIONS)},
+                {"key": ROLE_SWCI, "label": ROLE_LABELS[ROLE_SWCI], "locked": True, "users": counts.get(ROLE_SWCI, 0),
+                 "description": "Sees only My work: what the risk team prioritised for their SWCIs. Reports progress; nothing else.",
+                 "permissions": []},
+                {"key": ROLE_RISK_MEMBER, "label": ROLE_LABELS[ROLE_RISK_MEMBER], "locked": True,
+                 "users": counts.get(ROLE_RISK_MEMBER, 0),
+                 "description": "Same view as a risk lead, in the streams they are a member of. Drives only initiatives assigned to them; risk leads assign those initiatives.",
+                 "permissions": sorted(DEFAULT_RISK_MEMBER_PERMISSIONS)},
             ],
             # Roles inside a stream (fixed powers; assigned per stream, on top of Admin/User).
             "stream_roles": [

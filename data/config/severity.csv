@@ -1,0 +1,5 @@
+﻿code,label,rank,color,sla_days,active
+CRITICAL,Critical,4,#f43f5e,30,yes
+HIGH,High,3,#fb923c,60,yes
+LOW,Low,1,#34d399,180,yes
+MEDIUM,Medium,2,#fbbf24,120,yes

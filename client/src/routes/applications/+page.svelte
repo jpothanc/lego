@@ -35,7 +35,8 @@
     { key: 'name', label: 'Name', width: 220 },
     { key: 'stream', label: 'Stream', width: 150, value: (a) => teamOf(a.stream_id)?.name ?? '', text: (a) => teamOf(a.stream_id)?.name ?? '' },
     { key: 'owner', label: 'Owner', width: 140, text: (a) => personName(a.owner) },
-    { key: 'engineering_team', label: 'Team', width: 140 },
+    { key: 'crew', label: 'Crew', width: 120 },
+    { key: 'engineering_team', label: 'Engineering team', width: 150 },
     { key: 'business_area', label: 'Business area', width: 140 },
     { key: 'region', label: 'Region', width: 100 },
     { key: 'criticality', label: 'Tier', width: 140, text: (a) => listLabel('criticality', a.criticality) },
@@ -89,7 +90,8 @@
 
   const LIST_FIELDS: [string, string, string][] = [
     ['criticality', 'criticality', 'Criticality'], ['lifecycle', 'app_lifecycle', 'Lifecycle'],
-    ['region', 'region', 'Region'], ['business_area', 'business_area', 'Business area'], ['engineering_team', 'engineering_team', 'Engineering team']
+    ['region', 'region', 'Region'], ['business_area', 'business_area', 'Business area'], ['engineering_team', 'engineering_team', 'Engineering team'],
+    ['crew', 'crew', 'Crew']
   ];
 </script>
 

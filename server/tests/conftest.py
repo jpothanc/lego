@@ -1,3 +1,4 @@
+import os
 import sys
 from pathlib import Path
 
@@ -6,11 +7,16 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+os.environ["LEGO_AUTH_MODE"] = "dev"     # before anything reads the settings
+
 from app.core.settings import load_settings  # noqa: E402
 from app.db import seed  # noqa: E402
 from app.db.engine import Database  # noqa: E402
 from app.db.tables import metadata  # noqa: E402
 from app.main import create_app  # noqa: E402
+from app.api import fast  # noqa: E402
+
+fast.KEEP_S = 0     # tests change rows directly; test_fast.py covers the keeping
 
 
 @pytest.fixture()
@@ -18,6 +24,8 @@ def settings():
     s = load_settings()
     s.database.url = "sqlite://"
     s.auth.mode = "dev"
+    s.auth.dev_user_anywhere = True     # header tests sign in as the seeded admin; test_new_environment.py covers the refusal
+    s.features.risks = True      # the risk register's own tests; test_explorer.py covers it hidden
     return s
 
 

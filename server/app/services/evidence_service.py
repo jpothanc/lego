@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import re
-import uuid
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -12,7 +11,7 @@ from app.core.context import utcnow
 from app.core.errors import Forbidden, NotFound, ValidationFailed, field_error
 from app.core.settings import SERVER_DIR, Settings
 from app.db.engine import Database
-from app.db.tables import risk_evidence
+from app.db.tables import risk_evidence, risk_evidence_file
 from app.security.principal import Principal
 from app.services import audit
 from app.services.risk_service import RiskService
@@ -27,9 +26,9 @@ _URL_RE = re.compile(r"^https?://", re.I)
 
 
 def evidence_root(settings: Settings | None = None) -> Path:
+    """Where files were kept before they moved into the database (0029). Only read and cleaned up."""
     env = __import__("os").environ.get("LEGO_EVIDENCE_DIR")
     root = Path(env) if env else (SERVER_DIR / "data" / "evidence")
-    root.mkdir(parents=True, exist_ok=True)
     return root.resolve()
 
 
@@ -143,20 +142,16 @@ class EvidenceService:
             raise ValidationFailed("File is empty.", [field_error("file", "empty")])
         lbl = _clean_label(label) or Path(name).stem[:200]
 
-        key = f"{risk_id}/{uuid.uuid4().hex}_{name}"
-        dest = self.root / key
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(data)
-
         now = utcnow()
         with self.db.begin() as conn:
             self.risks._load_visible(conn, p, risk_id)
             eid = conn.execute(insert(risk_evidence).values(
                 risk_id=risk_id, kind="file", label=lbl, url=None,
                 file_name=name, content_type=(content_type or "application/octet-stream")[:120],
-                size_bytes=len(data), storage_key=key,
+                size_bytes=len(data), storage_key=None,
                 created_at=now, created_by=p.user_id,
             )).inserted_primary_key[0]
+            conn.execute(insert(risk_evidence_file).values(evidence_id=eid, content=data))
             audit.write(conn, actor=p.user_id, entity_type="risk", entity_id=risk_id, action="evidence_added",
                         changes=[{"field": "evidence_file", "old": None, "new": name}],
                         reason=lbl)
@@ -176,17 +171,21 @@ class EvidenceService:
             n += 1
         return n
 
-    def file_path(self, p: Principal, risk_id: int, evidence_id: int) -> tuple[Path, str, str | None]:
+    def file(self, p: Principal, risk_id: int, evidence_id: int) -> tuple[bytes, str, str | None]:
         with self.db.read() as conn:
             self.risks._load_visible(conn, p, risk_id)
             row = conn.execute(select(risk_evidence).where(
                 risk_evidence.c.id == evidence_id, risk_evidence.c.risk_id == risk_id)).mappings().first()
-            if not row or row["kind"] != "file" or not row["storage_key"]:
+            if not row or row["kind"] != "file":
                 raise NotFound("Evidence file not found.")
-            path = (self.root / row["storage_key"]).resolve()
-            if not str(path).startswith(str(self.root)) or not path.is_file():
-                raise NotFound("Evidence file missing on disk.")
-            return path, row["file_name"] or path.name, row["content_type"]
+            name = row["file_name"] or "evidence"
+            data = conn.execute(select(risk_evidence_file.c.content).where(risk_evidence_file.c.evidence_id == evidence_id)).scalar()
+            if data is not None:
+                return bytes(data), name, row["content_type"]
+            path = (self.root / (row["storage_key"] or "")).resolve()
+            if self.root not in path.parents or not path.is_file():
+                raise NotFound("Evidence file missing.")
+            return path.read_bytes(), name, row["content_type"]
 
     def delete(self, p: Principal, risk_id: int, evidence_id: int) -> None:
         with self.db.begin() as conn:
@@ -198,6 +197,7 @@ class EvidenceService:
             is_author = (row["created_by"] or "").lower() == (p.user_id or "").lower()
             if not is_author and not p.can("risk.update"):
                 raise Forbidden("You can only remove evidence you added.")
+            conn.execute(delete(risk_evidence_file).where(risk_evidence_file.c.evidence_id == evidence_id))
             conn.execute(delete(risk_evidence).where(risk_evidence.c.id == evidence_id))
             audit.write(conn, actor=p.user_id, entity_type="risk", entity_id=risk_id, action="evidence_removed",
                         changes=[{"field": "evidence", "old": row["label"], "new": None}],

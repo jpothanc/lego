@@ -1,16 +1,28 @@
 <script lang="ts">
+  import { isRiskMember, reloadMeta, risksOn } from '$lib/session.svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { api, ApiError } from '$lib/api';
   import Badge from '$lib/components/Badge.svelte';
+  import InitiativeForm from '$lib/components/InitiativeForm.svelte';
+  import ClearData from '$lib/components/ClearData.svelte';
+  import CloneChoice, { cloneBody, type CloneData } from '$lib/components/CloneChoice.svelte';
   import DataGrid from '$lib/components/DataGrid.svelte';
+  import DatePicker from '$lib/components/DatePicker.svelte';
+  import EmailChoice, { type Mail } from '$lib/components/EmailChoice.svelte';
+  import FilterMenu from '$lib/components/FilterMenu.svelte';
+  import MailPreview from '$lib/components/MailPreview.svelte';
+  import InitiativeData from '$lib/components/InitiativeData.svelte';
   import Icon from '$lib/components/Icon.svelte';
   import Kpi from '$lib/components/Kpi.svelte';
+  import Modal from '$lib/components/Modal.svelte';
+  import Select from '$lib/components/Select.svelte';
   import { explorerHref } from '$lib/filters';
   import { fmtDate, relDays } from '$lib/format';
   import type { GridColumn } from '$lib/grid';
-  import { personName, sev, stat } from '$lib/session.svelte';
-  import type { Initiative, InitiativeRisk, Summary } from '$lib/types';
+  import { personName, session, sev, stat } from '$lib/session.svelte';
+  import { toast } from '$lib/toast.svelte';
+  import type { Initiative, InitiativeLink, InitiativeRisk, Summary } from '$lib/types';
 
   interface AppRow { id: number; swci: string; name: string; risks: number; open_risks: number }
   interface Overview {
@@ -24,15 +36,111 @@
   const id = $derived(Number(page.params.id));
   let o = $state<Overview | null>(null);
   let error = $state<string | null>(null);
+  let tick = $state(0);
+  let busy = $state(false);
+  let canDefine = $state(false);
+  const canManage = $derived(o?.initiative.can_manage ?? canDefine);
+  let riskMembers = $state<{ user_id: string; display_name: string; streams?: number[] }[]>([]);
+  let cloneOpen = $state(false);
+  let cloneBusy = $state(false);
+  let cloneData = $state<CloneData>({ rows: false, due: 'none' });
+  let clearOpen = $state(false);
+  let cloneErrs = $state<Record<string, string>>({});
+  let cloneForm = $state({
+    name: '', note: '', priority: '2', target_date: '', color: '#e60000', owners: [] as string[],
+    links: [{ label: '', url: '' }] as InitiativeLink[], stream_id: null as number | null,
+  });
+  const PRIORITY = [
+    { value: '1', label: 'Critical' }, { value: '2', label: 'High' },
+    { value: '3', label: 'Normal' }, { value: '4', label: 'Low' },
+  ];
 
   $effect(() => {
-    void id;
+    void id; void tick;
     o = null; error = null;
     api.get<Overview>(`/api/v1/initiatives/${id}/overview`)
       .then((r) => (o = r))
       .catch((e) => (error = e instanceof ApiError ? e.message : String(e)));
   });
+  $effect(() => {
+    api.get<{ can_define: boolean }>('/api/v1/schema-templates')
+      .then((r) => (canDefine = r.can_define)).catch(() => {});
+    api.get<{ items: { user_id: string; display_name: string; streams?: number[] }[] }>('/api/v1/risk-members')
+      .then((r) => (riskMembers = r.items)).catch(() => {});
+  });
 
+  function linkRows(links?: InitiativeLink[] | null): InitiativeLink[] {
+    const rows = (links ?? []).map((l) => ({ label: l.label || '', url: l.url || '' }));
+    return rows.length ? rows : [{ label: '', url: '' }];
+  }
+  function filledLinks(rows: InitiativeLink[]): InitiativeLink[] {
+    return rows.map((l) => ({ label: l.label.trim(), url: l.url.trim() })).filter((l) => l.label && l.url);
+  }
+  function addCloneLink() {
+    cloneForm.links = [...cloneForm.links, { label: '', url: '' }];
+    queueMicrotask(() => {
+      const box = document.querySelector('.link-rows');
+      box?.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
+    });
+  }
+  function removeCloneLink(i: number) {
+    cloneForm.links = cloneForm.links.length <= 1 ? [{ label: '', url: '' }] : cloneForm.links.filter((_, idx) => idx !== i);
+  }
+
+  function openClone() {
+    if (!ini) return;
+    cloneForm = {
+      name: `${ini.name} (copy)`, note: ini.note || '', priority: String(ini.priority),
+      target_date: '', color: ini.color || '#e60000',
+      owners: ini.owners?.map((x) => x.user_id) ?? (ini.owner ? [ini.owner] : []),
+      links: linkRows(ini.links), stream_id: ini.stream_id ?? null,
+    };
+    cloneErrs = {}; cloneData = { rows: false, due: 'none' }; email = !!session.me?.mail?.on && session.me.mail.initiative; cloneOpen = true;
+  }
+  let mailOpen = $state(false);
+  let cleared = $state(0);
+  let email = $state(false);
+  async function doClone() {
+    cloneBusy = true; cloneErrs = {};
+    try {
+      const made = await api.post<Initiative>(`/api/v1/initiatives/${id}/clone`, {
+        name: cloneForm.name.trim(), note: cloneForm.note.trim() || null,
+        priority: Number(cloneForm.priority), target_date: cloneForm.target_date || null,
+        color: cloneForm.color, owners: cloneForm.owners, links: filledLinks(cloneForm.links), ...(session.me?.streams ? { stream_id: cloneForm.stream_id } : {}), ...cloneBody(cloneData), ...(session.me?.mail?.on ? { email } : {}),
+      });
+      toast(cloneData.rows ? 'Cloned with its rows' : 'Cloned, columns only');
+      cloneOpen = false; await reloadMeta();
+      goto(`/initiatives/${made.id}`);
+    } catch (e) {
+      if (e instanceof ApiError) { cloneErrs = e.fieldErrors; if (!Object.keys(cloneErrs).length) toast(e.message, 'error'); }
+    } finally { cloneBusy = false; }
+  }
+
+  async function markComplete() {
+    if (!ini) return;
+    busy = true;
+    try {
+      await api.post(`/api/v1/initiatives/${id}/complete`, { version: ini.version });
+      toast('Initiative marked complete');
+      tick++;
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : String(e), 'error');
+    } finally { busy = false; }
+  }
+  async function reopen() {
+    if (!ini) return;
+    busy = true;
+    try {
+      await api.post(`/api/v1/initiatives/${id}/reopen`, { version: ini.version });
+      toast('Initiative reopened');
+      tick++;
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : String(e), 'error');
+    } finally { busy = false; }
+  }
+
+  // ?tab=risks keeps the linked-risk progress view one click (and a shareable link) away.
+  const tab = $derived(page.url.searchParams.get('tab') === 'risks' ? 'risks' : 'data');
   const ini = $derived(o?.initiative);
   const k = $derived(o?.kpis);
   const drill = $derived(explorerHref({ initiative: [String(id)] }));
@@ -73,14 +181,55 @@
         <div class="eyebrow">
           <i class="dot" style="background:{ini.color}"></i>
           <span class="pri p{ini.priority}">{ini.priority_label}</span>
+          <span class="st-pill" class:open={ini.status !== 'complete'} class:closed={ini.status === 'complete'}>
+            {ini.status === 'complete' ? 'Closed' : 'Open'}
+          </span>
+          {#if ini.mine}<span class="chip mine">Yours</span>{/if}
+          {#if ini.owners?.length}
+            <span class="target"><Icon name="user" size={12} />{ini.owners.map((o) => o.display_name || personName(o.user_id) || o.user_id).join(', ')}</span>
+          {:else if ini.owner_name || ini.owner}
+            <span class="target"><Icon name="user" size={12} />{ini.owner_name || personName(ini.owner) || ini.owner}</span>
+          {/if}
           {#if ini.target_date}<span class="target"><Icon name="clock" size={12} />Target {targetLabel(ini.target_date)}</span>{/if}
         </div>
         <h1>{ini.name}</h1>
         {#if ini.note}<p class="note">{ini.note}</p>{/if}
+        {#if ini.links?.length}
+          <div class="links">
+            {#each ini.links as l}
+              <a class="lnk" href={l.url} target="_blank" rel="noopener noreferrer" title={l.url}>
+                <Icon name="external" size={12} />{l.label}
+              </a>
+            {/each}
+          </div>
+        {/if}
       </div>
-      <a class="btn sm" href={drill}>Open in Explorer</a>
+      <div class="head-actions">
+        {#if ini.status !== 'complete' && ini.can_complete}
+          <button class="btn primary sm" disabled={busy} onclick={markComplete}><Icon name="check" size={13} />Mark complete</button>
+        {:else if ini.status !== 'complete' && ini.complete_blocked_reason}
+          <button class="btn sm" disabled title={ini.complete_blocked_reason}>Mark complete</button>
+        {/if}
+        {#if ini.status === 'complete' && !isRiskMember()}
+          <button class="btn sm" disabled={busy} onclick={reopen}>Reopen</button>
+        {/if}
+        {#if canManage && ini.owners?.length}<button class="btn sm" onclick={() => (mailOpen = true)} title="Preview and send the email to the people assigned"><Icon name="message" size={13} />Email assignees</button>{/if}
+        {#if canManage}
+          <button class="btn sm" onclick={openClone} title="New initiative with the same columns, with or without the rows"><Icon name="layers" size={13} />Clone</button>
+          <button class="btn sm" onclick={() => (clearOpen = true)} title="Delete the rows; columns and settings stay"><Icon name="trash" size={13} />Clear data</button>
+        {/if}
+        {#if risksOn() || ini.status !== 'complete'}<a class="btn sm" href={risksOn() ? drill : `/explorer?ini=${id}`}>Open in Explorer</a>{/if}
+      </div>
     </div>
 
+    {#if risksOn()}<div class="tabs">
+      <a href="/initiatives/{id}" class:on={tab === 'data'} data-sveltekit-replacestate data-sveltekit-noscroll>Data</a>
+      <a href="/initiatives/{id}?tab=risks" class:on={tab === 'risks'} data-sveltekit-replacestate data-sveltekit-noscroll>Linked risks <span class="muted">{k.total}</span></a>
+    </div>{/if}
+
+    {#if tab === 'data' || !risksOn()}
+      {#key cleared}<InitiativeData {id} name={ini.name} code={ini.code} />{/key}
+    {:else}
     <div class="progress card">
       <div class="prog-copy">
         <strong>{k.progress_pct}% remediated</strong>
@@ -170,12 +319,36 @@
         </DataGrid>
       {/if}
     </div>
+    {/if}
   {/if}
 </div>
 
+{#if cloneOpen && ini}
+  <Modal title="Clone {ini.name}" onclose={() => (cloneOpen = false)} width={900}>
+    <InitiativeForm bind:f={cloneForm} errs={cloneErrs} people={riskMembers} added={cloneForm.owners} bind:email draft={() => api.post('/api/v1/initiatives/email/draft', { name: cloneForm.name.trim(),
+      note: cloneForm.note.trim() || null, priority: Number(cloneForm.priority), target_date: cloneForm.target_date || null, owners: cloneForm.owners, links: filledLinks(cloneForm.links) }) as Promise<Mail>} top={cloneTop} />
+    {#snippet footer()}
+      <button class="btn" onclick={() => (cloneOpen = false)}>Cancel</button>
+      <button class="btn primary" disabled={cloneBusy || !cloneForm.name.trim()} onclick={doClone}>{cloneBusy ? 'Cloning…' : 'Clone'}</button>
+    {/snippet}
+  </Modal>
+{/if}
+
+{#if clearOpen && ini}<ClearData {id} name={ini.name} onclose={() => (clearOpen = false)} ondone={() => { clearOpen = false; cleared++; tick++; reloadMeta(); }} />{/if}
+{#if mailOpen && ini}<MailPreview title="Email assignees · {ini.name}" load={(message) => api.post(`/api/v1/initiatives/${id}/email/preview`, { message: message || undefined })}
+  send={(message, to) => api.post(`/api/v1/initiatives/${id}/email/send`, { message: message || undefined, confirm_recipients: to })} onclose={() => (mailOpen = false)} />{/if}
+
+{#snippet cloneTop()}<CloneChoice {id} bind:value={cloneData} />{/snippet}
+
 <style>
   .back { display: inline-flex; align-items: center; gap: 4px; color: var(--text-3); margin-bottom: 10px; }
+  .form { display: flex; flex-direction: column; gap: 12px; }
+  .hint { margin: 0; font-size: var(--text-sm); color: var(--text-3); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .dtp { display: block; margin-top: 6px; font-weight: 400; }
+  .mt { margin-top: 6px; }
   .page-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; flex-wrap: wrap; margin-bottom: 14px; }
+  .head-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
   .eyebrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 6px; }
   .dot { width: 8px; height: 8px; border-radius: 50%; }
   .pri {
@@ -185,7 +358,27 @@
   .pri.p1 { background: var(--error-soft); color: var(--error); }
   .pri.p2 { background: var(--due-soft); color: var(--due); }
   .target { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-sm); color: var(--text-3); font-weight: 600; }
+  .st-pill {
+    font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
+    padding: 3px 8px; border-radius: 999px;
+  }
+  .st-pill.open { background: color-mix(in srgb, #2563eb 14%, transparent); color: #2563eb; }
+  .st-pill.closed { background: var(--success-soft); color: var(--success); }
+  .chip.mine {
+    background: color-mix(in srgb, var(--accent, var(--accent-strong)) 14%, transparent);
+    color: var(--accent-muted); font-weight: 700; border-color: transparent;
+  }
   .note { margin: 6px 0 0; color: var(--text-3); font-size: var(--text-md); max-width: 640px; white-space: pre-wrap; }
+  .links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .lnk {
+    display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px;
+    font-size: var(--text-sm); font-weight: 600; color: var(--accent-muted);
+    background: color-mix(in srgb, var(--accent) 10%, transparent); text-decoration: none;
+  }
+  .lnk:hover { text-decoration: underline; }
+  .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border-1); margin-bottom: 12px; }
+  .tabs a { padding: 8px 12px; border-bottom: 2px solid transparent; color: var(--text-3); font-size: var(--text-md); font-weight: 500; text-decoration: none; }
+  .tabs a.on { color: var(--text-1); border-bottom-color: var(--accent); }
   .progress { padding: 12px 14px; margin-bottom: 12px; }
   .prog-copy { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; font-size: var(--text-sm); }
   .bar { height: 6px; border-radius: 999px; background: var(--bg-3); overflow: hidden; }

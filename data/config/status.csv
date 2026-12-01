@@ -1,0 +1,8 @@
+﻿code,label,description,is_open,is_closed,is_initial,color,sort_order,active
+BLOCKED,Blocked,,yes,no,no,#f87171,30,yes
+CLOSED,Closed,,no,yes,no,#34d399,70,yes
+DEFERRED,Deferred,,no,no,no,#94a3b8,50,yes
+IN_PROGRESS,In progress,,yes,no,no,#a78bfa,20,yes
+OPEN,Open,,yes,no,yes,#60a5fa,10,yes
+PENDING_VALIDATION,Pending validation,,yes,no,no,#22d3ee,40,yes
+RISK_ACCEPTED,Risk accepted,,no,yes,no,#fbbf24,60,yes

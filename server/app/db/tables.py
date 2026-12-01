@@ -22,6 +22,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     BigInteger,
     MetaData,
     String,
@@ -49,6 +50,17 @@ def _audit_cols():
         Column("version", Integer, nullable=False, server_default="1"),
     ]
 
+
+# ── Settings (Administration > Settings) ──────────────────────────────────
+# Only what differs from the defaults in core/settings.py.
+
+app_setting = Table(
+    "app_setting", metadata,
+    Column("key", String(60), primary_key=True),
+    Column("value", UnicodeText, nullable=False),               # JSON
+    Column("updated_at", DateTime, nullable=False),
+    Column("updated_by", Unicode(128), nullable=False),
+)
 
 # ── Lookups (admin-managed) ────────────────────────────────────────────────
 
@@ -155,6 +167,8 @@ application = Table(
     Column("region", Unicode(60)),
     Column("criticality", String(20)),
     Column("lifecycle", String(30), nullable=False, server_default="active"),
+    Column("crew", Unicode(120)),                     # ownership grouping (value list "crew")
+    Column("email_group_id", Integer),                # who prioritised work is emailed to
     Column("stream_id", Integer),                     # owning stream (team.id); new risks inherit it
     Column("attributes", UnicodeText, nullable=False, server_default="{}"),
     *_audit_cols(),
@@ -242,14 +256,30 @@ initiative = Table(
     Column("code", String(60), nullable=False, unique=True),
     Column("name", Unicode(160), nullable=False),
     Column("note", Unicode(1000)),
+    Column("links", UnicodeText),  # JSON [{label, url}] — Confluence, SharePoint, boards, …
     Column("priority", Integer, nullable=False, server_default="2"),  # 1=critical … 4=low
     Column("target_date", Date),
     Column("color", String(20), nullable=False, server_default="#e60000"),
     Column("active", Boolean, nullable=False, server_default="1"),
+    Column("status", String(20), nullable=False, server_default="active"),  # active | complete
     Column("sort_order", Integer, nullable=False, server_default="0"),
+    Column("stream_id", Integer),  # whose it is; null = shared by all streams (services/streams.py)
+    # Soft-delete: non-null means hidden from the board; leads/admins restore or purge.
+    Column("archived_at", DateTime),
+    Column("archived_by", Unicode(128)),
     *_audit_cols(),
 )
 Index("ix_initiative_priority", initiative.c.priority, initiative.c.sort_order)
+Index("ix_initiative_archived_at", initiative.c.archived_at)
+Index("ix_initiative_stream", initiative.c.stream_id)
+
+# Risk team members assigned to drive an initiative (many-to-many).
+initiative_owner = Table(
+    "initiative_owner", metadata,
+    Column("initiative_id", Integer, ForeignKey("initiative.id"), primary_key=True, autoincrement=False),
+    Column("user_id", Unicode(128), primary_key=True, autoincrement=False),
+)
+Index("ix_initiative_owner_user", initiative_owner.c.user_id)
 
 risk_initiative = Table(
     "risk_initiative", metadata,
@@ -257,6 +287,149 @@ risk_initiative = Table(
     Column("initiative_id", Integer, ForeignKey("initiative.id"), primary_key=True),
 )
 Index("ix_risk_initiative_initiative", risk_initiative.c.initiative_id)
+
+# Dynamic data under an initiative. A template is a saved set of columns; an
+# initiative holds its OWN copy (initiative_schema), so editing a template
+# never touches live data.
+schema_template = Table(
+    "schema_template", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("name", Unicode(160), nullable=False, unique=True),
+    Column("description", Unicode(500)),
+    Column("columns", UnicodeText, nullable=False),
+    Column("key_column", String(60)),
+    *_audit_cols(),
+)
+
+initiative_schema = Table(
+    "initiative_schema", metadata,
+    Column("initiative_id", Integer, primary_key=True, autoincrement=False),
+    Column("columns", UnicodeText, nullable=False),
+    Column("key_column", String(60)),                 # unique per row; re-pasting updates by it
+    Column("template_name", Unicode(160)),            # where the copy came from (information only)
+    *_audit_cols(),
+)
+
+# One tracked row. Its stream is its application's stream; stream_id is only
+# the fallback for rows without an application (or one not in a stream).
+initiative_item = Table(
+    "initiative_item", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("initiative_id", Integer, nullable=False),
+    Column("application_id", Integer),
+    Column("stream_id", Integer),
+    Column("risk_id", Integer),
+    Column("status", String(20), nullable=False, server_default="todo"),  # todo | in_progress | blocked | done
+    Column("owner", Unicode(128)),
+    Column("due_date", Date),
+    Column("key_value", Unicode(400)),
+    Column("attributes", UnicodeText, nullable=False, server_default="{}"),
+    # Risk team check in the external system after SWCI confirms (null until checked).
+    Column("external_status", String(12)),  # open | closed
+    Column("external_checked_at", DateTime),
+    Column("external_checked_by", Unicode(128)),
+    Column("external_note", Unicode(1000)),
+    *_audit_cols(),
+)
+Index("ix_initiative_item_initiative", initiative_item.c.initiative_id, initiative_item.c.status)
+Index("ix_initiative_item_owner", initiative_item.c.owner)
+Index("ix_initiative_item_application", initiative_item.c.application_id)
+Index("uq_initiative_item_key", initiative_item.c.initiative_id, initiative_item.c.key_value, unique=True,
+      mssql_where=initiative_item.c.key_value.isnot(None), sqlite_where=initiative_item.c.key_value.isnot(None))
+
+# People who do the work on an application (one or more per SWCI).
+swci_lead = Table(
+    "swci_lead", metadata,
+    Column("application_id", Integer, primary_key=True, autoincrement=False),
+    Column("user_id", Unicode(128), primary_key=True),          # stored lower-case
+    Column("is_default", Boolean, nullable=False, server_default="0"),   # at most one per application
+    Column("added_at", DateTime, nullable=False),
+    Column("added_by", Unicode(128), nullable=False),
+)
+Index("ix_swci_lead_user", swci_lead.c.user_id)
+
+# A risk or initiative row a risk lead prioritised for an application.
+work_priority = Table(
+    "work_priority", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("application_id", Integer, nullable=False),
+    Column("kind", String(10), nullable=False),                 # risk | item
+    Column("ref_id", Integer, nullable=False),
+    Column("label", Unicode(200), nullable=False),              # snapshot, so history reads on after deletes
+    Column("title", Unicode(300), nullable=False),
+    Column("rank", Integer, nullable=False),
+    Column("due_date", Date, nullable=False),
+    Column("note", Unicode(1000)),
+    Column("state", String(12), nullable=False),                # open | done | withdrawn
+    Column("status", String(20), nullable=False),               # assigned | in_progress | blocked | completed | closed
+    Column("assignee", Unicode(128)),                           # the SWCI lead it is for; None = all of them
+    Column("assigned_by", Unicode(128), nullable=False),
+    Column("assigned_at", DateTime, nullable=False),
+    Column("status_by", Unicode(128)),
+    Column("status_at", DateTime),
+    Column("signed_by", Unicode(128)),
+    Column("signed_at", DateTime),
+    Column("original_due", Date),                               # first date agreed
+    Column("agreed_due", Date),                                 # date the score uses: moves only while it hasn't passed
+    Column("version", Integer, nullable=False, server_default="1"),
+)
+Index("ix_work_priority_app", work_priority.c.application_id, work_priority.c.state)
+Index("ix_work_priority_due", work_priority.c.state, work_priority.c.due_date)
+Index("uq_work_priority_open", work_priority.c.application_id, work_priority.c.kind, work_priority.c.ref_id, unique=True,
+      mssql_where=work_priority.c.state == "open", sqlite_where=work_priority.c.state == "open")
+
+work_update = Table(
+    "work_update", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("priority_id", Integer, nullable=False),
+    Column("at", DateTime, nullable=False),
+    Column("actor", Unicode(128), nullable=False),
+    Column("action", String(20), nullable=False),
+    Column("status", String(20)),
+    Column("comment", Unicode(2000)),
+)
+Index("ix_work_update_priority", work_update.c.priority_id)
+Index("ix_work_update_at", work_update.c.at)
+
+# A period's score, fixed some days after it ended (services/scores.py).
+swci_score = Table(
+    "swci_score", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("application_id", Integer, nullable=False),
+    Column("period", String(7), nullable=False),                # 2026-Q4 | 2026-H2 | 2026
+    Column("score", Integer),                                   # null: not enough history
+    Column("items", Integer, nullable=False),
+    Column("lead", Unicode(128)),                               # who led it then
+    Column("detail", UnicodeText, nullable=False),              # JSON {agg, rows}: how it came about
+    Column("rules", Integer, nullable=False),
+    Column("frozen_at", DateTime, nullable=False),
+    UniqueConstraint("application_id", "period", name="uq_swci_score"),
+)
+Index("ix_swci_score_period", swci_score.c.period)
+
+swci_score_note = Table(
+    "swci_score_note", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("application_id", Integer, nullable=False),
+    Column("period", String(7), nullable=False),
+    Column("at", DateTime, nullable=False),
+    Column("actor", Unicode(128), nullable=False),
+    Column("body", Unicode(2000), nullable=False),
+)
+Index("ix_swci_score_note", swci_score_note.c.application_id, swci_score_note.c.period)
+
+work_reminder = Table(
+    "work_reminder", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("priority_id", Integer, nullable=False),
+    Column("reason", String(60), nullable=False),               # due:<date>:<days> | late:<date>:<n>
+    Column("recipient", Unicode(256), nullable=False),
+    Column("status", String(12), nullable=False),               # sending | sent | failed
+    Column("attempts", Integer, nullable=False, server_default="1"),
+    Column("at", DateTime, nullable=False),
+    Column("detail", Unicode(500)),
+    UniqueConstraint("priority_id", "reason", "recipient", name="uq_work_reminder_claim"),
+)
 
 risk_comment = Table(
     "risk_comment", metadata,
@@ -285,6 +458,13 @@ risk_evidence = Table(
     Column("created_by", Unicode(128), nullable=False),
 )
 Index("ix_risk_evidence_risk", risk_evidence.c.risk_id)
+
+# What was uploaded. Apart from risk_evidence, so lists never read it.
+risk_evidence_file = Table(
+    "risk_evidence_file", metadata,
+    Column("evidence_id", Integer, ForeignKey("risk_evidence.id"), primary_key=True, autoincrement=False),
+    Column("content", LargeBinary, nullable=False),
+)
 
 # ── Audit (append-only) ────────────────────────────────────────────────────
 
@@ -454,8 +634,34 @@ notification_setting = Table(
     Column("smtp_use_tls", Boolean, nullable=False, server_default="1"),
     Column("teams_enabled", Boolean, nullable=False, server_default="0"),
     Column("teams_webhook_url", Unicode(1000)),
+    # Automatic emails (services/mail_queue.py, Administration > Email)
+    Column("mail_initiative", Boolean, nullable=False, server_default="1"),
+    Column("mail_work", Boolean, nullable=False, server_default="1"),
+    Column("mail_reminders", Boolean, nullable=False, server_default="1"),
+    Column("remind_before", Integer, nullable=False, server_default="5"),       # days before the date
+    Column("remind_every", Integer, nullable=False, server_default="1"),        # then every N days
+    Column("remind_late_every", Integer, nullable=False, server_default="1"),   # and every N once overdue; 0 = not
     *_audit_cols(),
 )
+
+# Every email: waiting, sent or failed. refs = what it is about; the text is written when it is sent.
+mail_queue = Table(
+    "mail_queue", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("kind", String(20), nullable=False),                 # initiative | work | moved | reminder | manual | test
+    Column("recipient", Unicode(256), nullable=False),
+    Column("refs", UnicodeText, nullable=False),
+    Column("subject", Unicode(300)),
+    Column("status", String(12), nullable=False),               # queued | sending | sent | failed | cancelled
+    Column("attempts", Integer, nullable=False, server_default="0"),
+    Column("actor", Unicode(128), nullable=False),
+    Column("created_at", DateTime, nullable=False),
+    Column("at", DateTime, nullable=False),
+    Column("detail", Unicode(500)),
+    Column("body", UnicodeText),                                # exactly what was sent (HTML, or text)
+)
+Index("ix_mail_queue_status", mail_queue.c.status, mail_queue.c.at)
+Index("ix_mail_queue_at", mail_queue.c.at)
 
 notification_rule = Table(
     "notification_rule", metadata,

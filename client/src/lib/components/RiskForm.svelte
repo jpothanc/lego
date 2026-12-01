@@ -1,4 +1,5 @@
 <script lang="ts">
+  import DatePicker from './DatePicker.svelte';
   // Create / edit a risk. Custom fields render from metadata and follow the
   // selected category (fields scoped to other categories disappear).
   import { api, ApiError } from '$lib/api';
@@ -171,7 +172,7 @@
       <div class="field">Stream<div class="mt"><Select bind:value={form.assigned_team_id} options={teamOptions(risk?.assigned_team_id)} clearable placeholder={editing ? "No stream" : "From the application"} invalid={!!errors.assigned_team_id} /></div>
         {#if errors.assigned_team_id}<span class="field-error">{errors.assigned_team_id}</span>{/if}</div>
       <div class="field">Remediation owner<div class="mt"><Select bind:value={form.remediation_owner} options={userOptions(form.remediation_owner)} remoteSearch={searchPeople} allowCustom clearable invalid={!!errors.remediation_owner} placeholder="Unassigned" /></div></div>
-      <label class="field">Due date<input type="date" bind:value={form.due_date} class:invalid={!!errors.due_date} />
+      <label class="field">Due date<span class="dtp"><DatePicker bind:value={form.due_date} label="Due date" invalid={!!errors.due_date} /></span>
         {#if errors.due_date}<span class="field-error">{errors.due_date}</span>{:else if slaHint}<span class="hint">{slaHint}</span>{/if}</label>
       <label class="field">Source reference<input bind:value={form.source_ref} placeholder="Audit report, email, ticket…" /></label>
     </div>
@@ -224,6 +225,7 @@
 </form>
 
 <style>
+  .dtp { display: block; margin-top: 6px; font-weight: 400; }
   .rf { display: flex; flex-direction: column; gap: 14px; }
   section { display: flex; flex-direction: column; gap: 10px; padding: 14px; background: var(--tile-bg); border: 1px solid var(--tile-border); border-radius: var(--radius-md); }
   h3 { font-size: var(--text-md); color: var(--text-2); text-transform: uppercase; letter-spacing: 0.04em; }

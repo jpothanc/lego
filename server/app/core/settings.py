@@ -1,7 +1,9 @@
-"""Bootstrap settings: config/app.yaml + config/roles.yaml, with env overrides.
+"""Bootstrap settings: the database connection, from config/app.yaml.
 
-Day-to-day config (lookups, fields, lifecycle, notification rules/channels)
-lives in the database and is edited through Administration.
+Everything else starts at the defaults below and is changed in the database
+(Administration > Settings, services/config_service.py). An environment variable
+on the server wins over both. Development sign-in and the directory password are
+deliberately not in the database: they can only be set on the server itself.
 """
 from __future__ import annotations
 
@@ -17,6 +19,18 @@ SERVER_DIR = Path(__file__).resolve().parents[2]
 CONFIG_DIR = Path(os.environ.get("LEGO_CONFIG_DIR", SERVER_DIR / "config"))
 
 
+# Roles for X-Roles in development sign-in and the tests. What people may really do is in the
+# database: Users & access, and their role in a stream.
+LEGACY_ROLES: dict[str, list[str]] = {
+    "admin": ["risk.read_all", "risk.create", "risk.update", "risk.transition", "risk.accept", "risk.close",
+              "application.write", "admin.meta", "admin.audit"],
+    "risk_lead": ["risk.read_all", "risk.create", "risk.update", "risk.transition", "risk.accept", "risk.close", "application.write"],
+    "app_owner": ["risk.create", "risk.update", "risk.transition"],
+    "remediation_owner": ["risk.update", "risk.transition"],
+    "read_only": ["risk.read_all"],
+}
+
+
 class DatabaseSettings(BaseModel):
     url: str = "sqlite:///./lego-dev.db"
     schema_name: str | None = Field(default="lego", alias="schema")
@@ -27,13 +41,17 @@ class DatabaseSettings(BaseModel):
 
 
 class AuthSettings(BaseModel):
-    mode: str = "dev"  # dev | header | entra
+    # header: a trusted gateway sets X-User. dev: everyone is dev_user and can act as anyone; only with LEGO_AUTH_MODE=dev.
+    mode: str = "header"  # dev | header | entra
     dev_user: str = "dev.admin"
     dev_user_name: str = "Dev Admin"
     dev_roles: list[str] = ["admin"]
-    # Logins created as Admin on first sign-in if they don't exist yet, so a
-    # fresh install always has someone who can add users.
-    bootstrap_admins: list[str] = ["dev.admin"]
+    dev_user_anywhere: bool = False     # tests only
+
+    @property
+    def bootstrap_admins(self) -> list[str]:
+        """Created as Admin on first sign-in. Only in development; elsewhere: manage.py add-admin."""
+        return [self.dev_user] if self.mode == "dev" else []
 
 
 class LdapDirectorySettings(BaseModel):
@@ -68,13 +86,19 @@ class PolicySettings(BaseModel):
     due_windows: list[int] = [7, 15, 30]
 
 
+class FeatureSettings(BaseModel):
+    # The risk register's own screens and reports. Off: Lego is initiatives, SWCIs and their work.
+    risks: bool = False
+
+
 class Settings(BaseModel):
+    features: FeatureSettings = FeatureSettings()
     database: DatabaseSettings = DatabaseSettings()
     auth: AuthSettings = AuthSettings()
     directory: DirectorySettings = DirectorySettings()
     policy: PolicySettings = PolicySettings()
     cors_origins: list[str] = []
-    roles: dict[str, list[str]] = {}
+    roles: dict[str, list[str]] = LEGACY_ROLES
 
     def permissions_for(self, roles: list[str]) -> set[str]:
         perms: set[str] = set()
@@ -92,10 +116,7 @@ def _read_yaml(path: Path) -> dict[str, Any]:
 
 def load_settings(config_dir: Path | None = None) -> Settings:
     cdir = Path(config_dir or CONFIG_DIR)
-    raw = _read_yaml(cdir / "app.yaml")
-    raw["roles"] = (_read_yaml(cdir / "roles.yaml").get("roles") or {})
-    # Ignore any leftover notifications: block in app.yaml — channels/rules are DB.
-    raw.pop("notifications", None)
+    raw = {"database": _read_yaml(cdir / "app.yaml").get("database") or {}}
 
     db = raw.setdefault("database", {})
     if os.environ.get("LEGO_DB_URL"):
@@ -110,6 +131,9 @@ def load_settings(config_dir: Path | None = None) -> Settings:
         auth["dev_roles"] = [r.strip() for r in os.environ["LEGO_DEV_ROLES"].split(",") if r.strip()]
     if os.environ.get("LEGO_CORS_ORIGINS"):
         raw["cors_origins"] = [o.strip() for o in os.environ["LEGO_CORS_ORIGINS"].split(",") if o.strip()]
+
+    if os.environ.get("LEGO_RISKS"):
+        raw.setdefault("features", {})["risks"] = os.environ["LEGO_RISKS"].strip().lower() in ("1", "true", "yes", "on")
 
     directory = raw.setdefault("directory", {})
     if os.environ.get("LEGO_DIRECTORY_PROVIDER"):

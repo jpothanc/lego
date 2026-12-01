@@ -28,13 +28,17 @@ export function colText<T>(c: GridColumn<T>, r: T): string {
   return String(v);
 }
 
+// One collator for all comparisons: localeCompare with options builds a new one every time, about 20 times slower.
+const NATURAL = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+export const natural = (a: string, b: string) => NATURAL.compare(a, b);
+
 export function compare(a: unknown, b: unknown): number {
   const ea = a === null || a === undefined || a === '';
   const eb = b === null || b === undefined || b === '';
   if (ea || eb) return ea && eb ? 0 : ea ? 1 : -1; // empties last
   if (typeof a === 'number' && typeof b === 'number') return a - b;
   if (typeof a === 'boolean' && typeof b === 'boolean') return Number(a) - Number(b);
-  return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
+  return natural(String(a), String(b));
 }
 
 /** Column filter: plain text = contains; >, <, >=, <=, = for numbers/dates; !x = not contains. */
@@ -45,7 +49,7 @@ export function matches(text: string, raw: unknown, f: string): boolean {
   if (m) {
     const [, op, rhs] = m;
     const n = Number(rhs), v = typeof raw === 'number' ? raw : Number(raw);
-    const cmp = !isNaN(n) && !isNaN(v) ? v - n : String(raw ?? '').localeCompare(rhs, undefined, { numeric: true });
+    const cmp = !isNaN(n) && !isNaN(v) ? v - n : natural(String(raw ?? ''), rhs);
     return op === '>' ? cmp > 0 : op === '<' ? cmp < 0 : op === '>=' ? cmp >= 0 : op === '<=' ? cmp <= 0 : cmp === 0;
   }
   if (q.startsWith('!')) return !text.toLowerCase().includes(q.slice(1).toLowerCase());

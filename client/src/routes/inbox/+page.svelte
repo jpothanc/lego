@@ -38,11 +38,12 @@
   const shown = $derived((feed ?? []).filter((i) =>
     show === 'all' ? true : show === 'unread' ? !i.read : show === 'approval' ? i.kind.startsWith('approval') : i.kind === show));
   const KIND: Record<string, string> = { change: 'Update', assigned: 'Assigned', team: 'Team queue', mention: 'Mention',
-    approval_request: 'Approval', approval_decision: 'Decision', expiry: 'Expiry' };
+    approval_request: 'Approval', approval_decision: 'Decision', expiry: 'Expiry', work: 'Priority' };
 
   async function openItem(i: InboxItem) {
     if (!i.read) { i.read = true; api.post('/api/v1/inbox/read', { ids: [i.id] }).then(refreshInbox).catch(() => {}); }
     if (i.risk_id) goto(`/risks/${i.risk_id}`);
+    else if (i.kind === 'work') goto('/work');
   }
   async function readAll() {
     await api.post('/api/v1/inbox/read', {});

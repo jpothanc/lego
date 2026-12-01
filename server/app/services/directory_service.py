@@ -1,7 +1,7 @@
 """Org directory for people pickers (local users + optional Active Directory).
 
-Fill ``directory.ldap`` in config (or LEGO_LDAP_* env vars) when IT provides
-connection details. Until then, search uses registered Lego users only.
+Set up under Administration > Settings (or LEGO_LDAP_* on the server; the password only
+there, LEGO_LDAP_BIND_PASSWORD) when IT provides connection details. Until then, search uses registered Lego users only.
 """
 from __future__ import annotations
 

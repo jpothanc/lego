@@ -33,7 +33,7 @@ def logo_src(*, for_preview: bool = False, base_url: str = "") -> str:
 
 
 def _shell(*, title: str, intro: str, body_inner: str, base_url: str, logo: str, cta_href: str = "",
-           cta_label: str = "Open in Lego") -> str:
+           cta_label: str = "Open in Lego", subtitle: str = "Risk Control Tower") -> str:
     cta = ""
     if cta_href:
         cta = (
@@ -63,7 +63,7 @@ def _shell(*, title: str, intro: str, body_inner: str, base_url: str, logo: str,
           </td>
           <td style="vertical-align:middle;">
             <div style="font-size:17px;font-weight:700;color:#ffffff;letter-spacing:-0.01em;line-height:1.2;">Lego</div>
-            <div style="font-size:12px;color:rgba(255,255,255,0.85);line-height:1.3;">Risk Control Tower</div>
+            <div style="font-size:12px;color:rgba(255,255,255,0.85);line-height:1.3;">{esc(subtitle)}</div>
           </td>
         </tr>
       </table>
@@ -80,7 +80,7 @@ def _shell(*, title: str, intro: str, body_inner: str, base_url: str, logo: str,
   <tr>
     <td style="padding:18px 22px 22px;border-top:1px solid #eef1f4;">
       <p style="margin:0;font-size:11px;line-height:1.5;color:#9ca3af;">
-        Sent by Lego Risk Control Tower. Please do not reply to this message.
+        Sent by Lego. Please do not reply to this message.
         {f' <a href="{esc(base_url)}" style="color:#c40000;text-decoration:none;">Open Lego</a>' if base_url else ''}
       </p>
     </td>
@@ -202,10 +202,11 @@ def report_html(
     base_url: str = "",
     sample: bool = False,
     for_preview: bool = False,
+    path: str = "risks",
 ) -> str:
-    """Professional multipart-friendly HTML for risk reports."""
+    """Professional multipart-friendly HTML for list reports."""
     logo = logo_src(for_preview=for_preview, base_url=base_url)
-    open_url = f"{base_url.rstrip('/')}/risks" if base_url else ""
+    open_url = f"{base_url.rstrip('/')}/{path}" if base_url else ""
     shown = rows[:50]
     more = max(0, total - len(shown))
 
@@ -225,6 +226,8 @@ def report_html(
             if key == "risk_key" and r.get("_id") and base_url:
                 href = f"{base_url.rstrip('/')}/risks/{r['_id']}"
                 val = f'<a href="{esc(href)}" style="color:#c40000;text-decoration:none;font-weight:600;">{val}</a>'
+            elif key == "swci" and r.get("_path") and base_url:
+                val = f'<a href="{esc(base_url.rstrip("/") + r["_path"])}" style="color:#c40000;text-decoration:none;font-weight:600;">{val}</a>'
             cells.append(
                 f'<td style="padding:9px 12px;font-size:13px;color:#1a1f26;'
                 f'border-bottom:1px solid #eef1f4;white-space:nowrap;">{val}</td>'
@@ -233,7 +236,7 @@ def report_html(
     if not body_rows:
         body_rows.append(
             f'<tr><td colspan="{max(1, len(columns))}" style="padding:18px 12px;color:#6b7280;'
-            f'font-size:13px;text-align:center;">No matching risks.</td></tr>'
+            f'font-size:13px;text-align:center;">Nothing to report.</td></tr>'
         )
 
     sample_note = (

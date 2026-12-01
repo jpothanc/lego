@@ -1,0 +1,7 @@
+﻿id,code,name,note,links,priority,target_date,color,active,status,sort_order,stream_id,archived_at,archived_by,created_at,created_by,updated_at,updated_by,version
+10,pwd-rotation,Password Rotation,Rotate service account passwords that are older than policy allows.,,1,2026-12-31,#2563eb,yes,active,0,4,,,2026-11-30 19:45:31,dev.admin,2026-12-01 06:34:13,b.lee,1
+11,affirmations-2026,Yearly Affirmations & Reviews,Scheduled yearly affirmations and reviews each SWCI has to complete.,[],2,2026-12-26,#7c3aed,yes,active,10,4,,,2026-11-30 19:45:31,dev.admin,2026-12-01 10:28:21,dev.admin,2
+12,broadcom-exit,Broadcom Exit,Move off Broadcom products before the contract ends.,[],3,2027-03-31,#d97706,yes,active,20,4,,,2026-11-30 19:45:31,dev.admin,2026-12-01 10:29:53,b.lee,2
+14,past-work-sample,Earlier work (sample history),,,3,,#64748b,no,complete,999,4,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,2026-12-01 06:16:30,system:demo,1
+16,pci-remediation,PCI DSS Remediation,Close the findings of the PCI assessment before the recertification.,[],1,2027-01-15,#c2366b,yes,active,100,5,,,2026-12-01 11:02:13,dev.admin,2026-12-01 11:02:13,dev.admin,1
+17,java8-retirement,Java 8 Retirement,Move every service off Java 8 before support ends.,[],2,2027-03-11,#0d7f75,yes,active,110,5,,,2026-12-01 11:02:14,dev.admin,2026-12-01 11:02:14,dev.admin,1

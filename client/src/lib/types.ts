@@ -9,10 +9,19 @@ export interface Tag { id: number; code: string; label: string; color: string; d
 export interface InitiativeRef {
   id: number; code: string; name: string; color: string; priority: number;
   target_date?: string | null; note?: string | null; active?: boolean; sort_order?: number;
+  status?: 'active' | 'complete'; owner?: string | null;
+  owners?: { user_id: string; display_name: string }[];
 }
+export interface InitiativeLink { label: string; url: string }
 export interface Initiative extends InitiativeRef {
-  note: string | null; priority_label: string; target_date: string | null; active: boolean; sort_order: number;
+  note: string | null; links?: InitiativeLink[];
+  priority_label: string; target_date: string | null; active: boolean; sort_order: number;
+  status: 'active' | 'complete'; owners: { user_id: string; display_name: string }[];
+  owner: string | null; owner_name?: string | null; mine?: boolean; stream_id?: number | null; can_manage?: boolean;
+  can_complete?: boolean; complete_blocked_reason?: string | null;
+  rows?: { total: number; unprioritised: number; not_started: number; in_progress: number; blocked: number; signoff: number; verify?: number; done: number };
   open_count: number; overdue_count: number; total_count: number;
+  archived_at?: string | null; archived_by?: string | null;
   updated_at?: string; updated_by?: string; version: number;
   risks?: InitiativeRisk[];
 }
@@ -37,8 +46,12 @@ export interface Meta {
   policy: { require_reason_on_due_date_extension: boolean; due_windows: number[] };
   directory?: { provider: string; configured: boolean; label: string; message: string };
 }
-export interface Me { user_id: string; display_name: string; roles: string[]; role: string | null; permissions: string[] }
-export interface AppUser { id: number; user_id: string; display_name: string; email: string | null; role: 'admin' | 'user'; active: boolean; streams?: { id: number; name: string; color: string | null; role: string }[]; last_seen_at: string | null; created_at: string; created_by: string; updated_at: string; updated_by: string; version: number }
+export interface Me { user_id: string; display_name: string; roles: string[]; role: string | null; permissions: string[];
+  streams?: { id: number; name: string; color: string | null }[]; stream?: number | null; sees_all_streams?: boolean;
+  features: { risks: boolean }; leads_stream: boolean; leads_swci: boolean; can_rank?: boolean; mail?: { on: boolean; initiative: boolean; work: boolean };
+  /** People to try Lego as; null unless the server runs with dev sign-in. */
+  view_as: { user_id: string; display_name: string; role: string; is_default: boolean; streams?: string[] }[] | null }
+export interface AppUser { id: number; user_id: string; display_name: string; email: string | null; role: 'admin' | 'user' | 'swci_lead' | 'risk_member'; active: boolean; streams?: { id: number; name: string; color: string | null; role: string }[]; last_seen_at: string | null; created_at: string; created_by: string; updated_at: string; updated_by: string; version: number }
 
 export interface AppRef { id: number; swci: string; name: string; owner: string | null; is_primary: boolean }
 export interface Risk {
@@ -71,7 +84,7 @@ export interface Page<T> { items: T[]; total: number; page: number; page_size: n
 export interface Application {
   id: number; swci: string; name: string; description: string | null; owner: string | null;
   engineering_team: string | null; business_area: string | null; region: string | null;
-  criticality: string | null; lifecycle: string; stream_id?: number | null; attributes: Record<string, any>; version: number;
+  criticality: string | null; lifecycle: string; stream_id?: number | null; crew?: string | null; attributes: Record<string, any>; version: number;
   created_at: string; updated_at: string; updated_by: string;
   open_risks?: number; overdue_risks?: number; high_risks?: number; total_risks?: number; can_edit?: boolean;
 }
@@ -122,5 +135,5 @@ export interface ValueListItem { id: number; value: string; label: string; color
 export interface ValueList { key: string; label: string; description: string | null; strict: boolean; system: boolean; items: ValueListItem[] }
 
 export interface TeamRef { id: number; code: string; name: string; color: string | null; active?: boolean }
-export interface TeamMember { user_id: string; display_name: string; role: 'member' | 'risk_lead' | 'stream_lead' }
-export interface Team extends TeamRef { description: string | null; email: string | null; active: boolean; members: TeamMember[]; risk_count: number; version: number }
+export interface TeamMember { user_id: string; display_name: string; role: 'member' | 'risk_lead' | 'stream_lead'; level?: string | null }
+export interface Team extends TeamRef { description: string | null; email: string | null; active: boolean; members: TeamMember[]; risk_count: number; swci_count?: number; initiative_count?: number; version: number }

@@ -141,11 +141,17 @@ class InboxService:
     def __init__(self, db):
         self.db = db
 
+    @staticmethod
+    def _mine(p: Principal) -> list:
+        """A SWCI lead only gets notices about prioritised work: risk notices quote comments and
+        values from risks they may not open (e.g. after an @mention, or from before they were restricted)."""
+        c = [inbox_item.c.user_id == p.user_id.lower()]
+        return c + [inbox_item.c.kind == "work"] if p.restricted else c
+
     def list(self, p: Principal, unread_only: bool = False, limit: int = 50) -> dict:
-        uid = p.user_id.lower()
         with self.db.read() as conn:
             q = select(inbox_item, risk.c.risk_key).select_from(
-                inbox_item.outerjoin(risk, risk.c.id == inbox_item.c.risk_id)).where(inbox_item.c.user_id == uid)
+                inbox_item.outerjoin(risk, risk.c.id == inbox_item.c.risk_id)).where(*self._mine(p))
             if unread_only:
                 q = q.where(inbox_item.c.read_at.is_(None))
             rows = conn.execute(q.order_by(inbox_item.c.created_at.desc(), inbox_item.c.id.desc()).limit(min(limit, 200))).mappings()
@@ -153,16 +159,16 @@ class InboxService:
                       "title": r["title"], "body": r["body"], "actor": r["actor"],
                       "created_at": r["created_at"].isoformat() + "Z", "read": r["read_at"] is not None} for r in rows]
             unread = conn.execute(select(func.count()).select_from(inbox_item).where(
-                inbox_item.c.user_id == uid, inbox_item.c.read_at.is_(None))).scalar()
+                *self._mine(p), inbox_item.c.read_at.is_(None))).scalar()
         return {"items": items, "unread": int(unread or 0)}
 
     def unread_count(self, p: Principal) -> int:
         with self.db.read() as conn:
             return int(conn.execute(select(func.count()).select_from(inbox_item).where(
-                inbox_item.c.user_id == p.user_id.lower(), inbox_item.c.read_at.is_(None))).scalar() or 0)
+                *self._mine(p), inbox_item.c.read_at.is_(None))).scalar() or 0)
 
     def mark_read(self, p: Principal, ids: list[int] | None = None, risk_id: int | None = None) -> int:
-        conds = [inbox_item.c.user_id == p.user_id.lower(), inbox_item.c.read_at.is_(None)]
+        conds = [*self._mine(p), inbox_item.c.read_at.is_(None)]
         if ids:
             conds.append(inbox_item.c.id.in_(ids[:500]))
         if risk_id:

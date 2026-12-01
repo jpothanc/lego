@@ -21,11 +21,13 @@
 
   const ROLE_HINT: Record<Role, string> = {
     stream_lead: 'Sees the whole stream; manages risk leads and members',
-    risk_lead: 'Runs the stream day to day; adds members; approves acceptances',
-    member: 'Works the stream’s risks',
+    risk_lead: 'Runs the stream day to day: prioritises, signs off, adds members',
+    member: 'Works the stream’s items; risk team people are members',
   };
   const assignable = $derived<Role[]>((['stream_lead', 'risk_lead', 'member'] as Role[]).filter((r) =>
     r === 'member' ? canManage : r === 'risk_lead' ? canSetRiskLead : canSetStreamLead));
+  // Risk team people are members of a stream, never its leads.
+  const isTeam = (m: TeamMember) => m.level === 'risk_member';
   const canTouch = (m: TeamMember) => canManage && (m.role === 'member' || (m.role === 'risk_lead' && canSetRiskLead) || canSetStreamLead);
 
   // ── add ──────────────────────────────────────────────────────────────
@@ -61,7 +63,7 @@
   }
   async function remove(m: TeamMember) {
     if (!await askConfirm({ title: 'Remove from stream', message: `Remove ${m.display_name} from ${streamName}?`,
-      detail: 'They will no longer see this stream’s risks, except ones they are personally named on.', tone: 'warn', confirmLabel: 'Remove' })) return;
+      detail: 'They will no longer see anything of this stream.', tone: 'warn', confirmLabel: 'Remove' })) return;
     try { await api.del(`/api/v1/streams/${streamId}/members/${encodeURIComponent(m.user_id)}`); toast('Removed', 'ok', 2000); await done(); }
     catch (e) { toast((e as Error).message, 'error', 5000); }
   }
@@ -71,64 +73,57 @@
     role: r, people: members.filter((m) => ((m.role as string) === 'lead' ? 'risk_lead' : m.role) === r) })));
 </script>
 
-<div class="sm">
+<div class="ppl">
   {#if canManage}
     <div class="add">
-      <div class="grow"><Select bind:value={pick} {options} remoteSearch={searchPeople} allowCustom placeholder="Add a person (name or login)…" /></div>
-      <div class="role"><Select size="sm" bind:value={role as any} options={assignable.map((r) => ({ value: r, label: ROLE_LABEL[r], hint: ROLE_HINT[r] }))} label="Role" /></div>
-      <button class="btn sm primary" disabled={!pick || busy || (isNew && !newName.trim())} onclick={add}>{busy ? 'Adding…' : 'Add'}</button>
+      <div class="grow"><Select bind:value={pick} {options} remoteSearch={searchPeople} allowCustom placeholder="Add a person…" label="Person" /></div>
+      <div class="role"><Select bind:value={role as any} options={assignable.map((r) => ({ value: r, label: ROLE_LABEL[r], hint: ROLE_HINT[r] }))} label="Role" /></div>
+      <button class="btn primary" disabled={!pick || busy || (isNew && !newName.trim())} onclick={add}><Icon name="plus" size={14} />{busy ? 'Adding…' : 'Add'}</button>
     </div>
     {#if isNew}
       <div class="newp">
-        <span class="muted small"><b>{pick}</b> isn't in Lego yet — they'll be added as a User.</span>
+        <span><b>{pick}</b> isn't in Lego yet and will be added as a User.</span>
         <div class="two">
-          <input bind:value={newName} placeholder="Full name *" class:invalid={!!errs.display_name} />
-          <input bind:value={newEmail} type="email" placeholder="Email (optional)" class:invalid={!!errs.email} />
+          <input bind:value={newName} placeholder="Full name *" aria-label="Full name" class:invalid={!!errs.display_name} />
+          <input bind:value={newEmail} type="email" placeholder="Email (optional)" aria-label="Email" class:invalid={!!errs.email} />
         </div>
-        {#if errs.display_name || errs.email}<span class="field-error">{errs.display_name || errs.email}</span>{/if}
       </div>
     {/if}
+    {#if Object.keys(errs).length}<span class="field-error">{Object.values(errs)[0]}</span>{/if}
   {/if}
 
   {#each groups as g (g.role)}
-    <div class="grp">
-      <div class="gh"><span>{ROLE_LABEL[g.role]}{g.people.length > 1 ? 's' : ''}</span><span class="muted">{g.people.length}</span></div>
+    <section>
+      <h4>{ROLE_LABEL[g.role]}{g.people.length > 1 ? 's' : ''}<em>{g.people.length}</em></h4>
       {#each g.people as m (m.user_id)}
         <div class="p">
-          <span class="av r-{g.role}">{m.display_name.slice(0, 1).toUpperCase()}</span>
-          <span class="who"><b>{m.display_name}</b><small class="mono">{m.user_id}</small></span>
+          <span class="av" class:top={g.role !== 'member'}>{m.display_name.split(/\s+/).map((x) => x[0]).slice(0, 2).join('').toUpperCase()}</span>
+          <span class="who"><b>{m.display_name}</b><small>{m.user_id}</small></span>
+          {#if isTeam(m)}<span class="lv">Risk team</span>{/if}
           <span class="spacer"></span>
-          {#if canTouch(m) && assignable.length > 1}
+          {#if canTouch(m) && assignable.length > 1 && !isTeam(m)}
             <div class="rs"><Select size="sm" value={(m.role as string) === 'lead' ? 'risk_lead' : m.role}
               options={assignable.map((r) => ({ value: r, label: ROLE_LABEL[r] }))} label="Role of {m.display_name}"
               onchange={(v) => setRole(m, v)} /></div>
           {/if}
-          {#if canTouch(m)}
-            <button class="btn ghost sm danger" onclick={() => remove(m)} aria-label="Remove {m.display_name}"><Icon name="x" size={13} /></button>
-          {/if}
+          {#if canTouch(m)}<button class="rm" onclick={() => remove(m)} aria-label="Remove {m.display_name}" title="Remove from the stream"><Icon name="x" size={14} /></button>{/if}
         </div>
       {:else}
-        <div class="none muted small">{g.role === 'stream_lead' ? 'No stream lead yet' + (canSetStreamLead ? ' — add one above.' : ' — an admin assigns one.') : g.role === 'risk_lead' ? 'No risk lead yet.' : 'No members yet.'}</div>
+        <div class="none">{g.role === 'stream_lead' ? 'Nobody yet' + (canSetStreamLead ? '' : ': an admin appoints one') : 'Nobody yet'}</div>
       {/each}
-    </div>
+    </section>
   {/each}
 </div>
 
 <style>
-  .sm { display: flex; flex-direction: column; gap: 10px; }
-  .add { display: flex; gap: 6px; align-items: center; }
-  .grow { flex: 1; min-width: 0; }
-  .role { width: 130px; flex: none; }
-  .newp { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--bg-2, var(--bg-3)); }
-  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-  .grp { display: flex; flex-direction: column; }
-  .gh { display: flex; justify-content: space-between; font-size: 10px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-3); padding: 4px 2px; border-bottom: 1px solid var(--border-1); }
-  .p { display: flex; align-items: center; gap: 9px; padding: 6px 2px; border-bottom: 1px solid var(--border-1); }
-  .av { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; background: var(--bg-3); color: var(--text-2); flex: none; }
-  .av.r-stream_lead { background: var(--accent-strong); color: #fff; }
-  .av.r-risk_lead { box-shadow: 0 0 0 2px var(--accent); }
-  .who { display: flex; flex-direction: column; line-height: 1.2; min-width: 0; }
-  .who small { color: var(--text-4); font-size: var(--text-xs); }
-  .rs { width: 130px; }
-  .none { padding: 6px 2px; }
+  .ppl { display: flex; flex-direction: column; gap: 16px; } .add { display: flex; gap: 8px; align-items: center; } .grow { flex: 1; min-width: 0; } .role { width: 140px; flex: none; }
+  .newp { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 14px; background: var(--wash-2); color: var(--text-3); } .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  section { display: flex; flex-direction: column; } h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; font-size: var(--text-md); font-weight: 650; color: var(--text-3); } h4 em { padding: 1px 8px; border-radius: 999px; background: var(--wash); font-style: normal; font-size: 11px; }
+  .p { display: flex; align-items: center; gap: 12px; padding: 5px 10px; margin: 0 -10px; border-radius: 14px; transition: background .12s; } .p:hover { background: var(--wash-2); }
+  .av { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--wash); color: var(--text-2); font-size: 12px; font-weight: 700; } .av.top { background: var(--sel); color: var(--sel-fg); }
+  .who { display: flex; flex-direction: column; line-height: 1.3; min-width: 0; } .who b { font-weight: 620; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .who small { color: var(--text-4); font-size: var(--text-sm); }
+  .lv { flex: none; padding: 2px 9px; border-radius: 999px; background: var(--wash); color: var(--text-3); font-size: 11px; font-weight: 600; } .rs { flex: none; width: 132px; }
+  .rm { flex: none; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--text-4); cursor: pointer; transition: background .12s, color .12s; } .rm:hover { background: var(--error-soft); color: var(--error); }
+  .none { padding: 4px 0; color: var(--text-4); }
+  @media (max-width: 560px) { .add { flex-wrap: wrap; } .grow { flex-basis: 100%; } .role { flex: 1; } .two { grid-template-columns: 1fr; } .rs { width: 108px; } .lv { display: none; } }
 </style>

@@ -1,0 +1,11 @@
+﻿id,code,label,color,description,active
+41,cybersecurity,Cybersecurity,#f43f5e,,yes
+42,regulatory,Regulatory,#fbbf24,,yes
+43,audit,Audit,#fb923c,,yes
+44,tech-debt,Technology Debt,#a78bfa,,yes
+45,operational-risk,Operational Risk,#60a5fa,,yes
+46,infrastructure,Infrastructure,#22d3ee,,yes
+47,vulnerability,Vulnerability,#f87171,,yes
+48,end-of-life,End of Life,#94a3b8,,yes
+49,compliance,Compliance,#34d399,,yes
+50,mandatory,Mandatory Remediation,#e879f9,,yes

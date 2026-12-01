@@ -23,6 +23,7 @@ from app.services import audit
 from app.services.email_group_service import EmailGroupService
 from app.services.analytics import Analytics
 from app.services.email_brand import LOGO_CID, lego_mark_png, report_html, tower_digest_html
+from app.services.mail_queue import record
 from app.services.notify_channels import EmailChannelSettings, send_email
 from app.services.risk_query import RiskFilters, parse_filters
 from app.services.risk_service import RiskService
@@ -72,7 +73,8 @@ def _schedule_out(r: RowMapping, template: RowMapping | None = None) -> dict:
 
 class ReportService:
     def __init__(self, db: Database, settings: Settings, risks: RiskService | None = None,
-                 analytics: Analytics | None = None):
+                 analytics: Analytics | None = None, explorer=None):
+        self.explorer = explorer
         self.db = db
         self.settings = settings
         self.risks = risks or RiskService(db, settings)
@@ -92,7 +94,9 @@ class ReportService:
         with self.db.read() as conn:
             rows = conn.execute(select(report_template).where(report_template.c.active == True)  # noqa: E712
                                 .order_by(report_template.c.sort_order, report_template.c.id)).mappings()
-            return [_template_out(r) for r in rows]
+            out = [_template_out(r) for r in rows]
+            # Risk reports go with the risk screens; the others are always there.
+            return [t for t in out if self.settings.features.risks or t["definition"].get("kind") == "work" or not t["system"]]
 
     def get_template(self, p: Principal, template_id: int) -> dict:
         return _template_out(self._load_template(template_id))
@@ -104,6 +108,11 @@ class ReportService:
         definition = _j(tmpl["definition"])
         if definition.get("kind") == "digest":
             return self._preview_digest(p, tmpl, definition)
+        if definition.get("kind") == "work":
+            cols, rows = self.explorer.report(p, definition.get("rule") or {})
+            shown = rows[:min(limit, PREVIEW_CAP)]
+            return {"template": _template_out(tmpl), "kind": "list", "total": len(rows), "shown": len(shown), "columns": cols, "rows": shown,
+                    "email": self._compose_email(tmpl, {**definition, "columns": cols}, shown, len(rows), sample=True)}
         f = self._filters(definition)
         sort = definition.get("sort") or "-severity,due_date"
         items = self.risks.iter_all(p, f, sort=sort, cap=min(limit, PREVIEW_CAP))
@@ -140,6 +149,10 @@ class ReportService:
             email = built["email"]
             row_count = int(built["total"])
             truncated = False
+        elif definition.get("kind") == "work":
+            cols, rows = self.explorer.report(p, definition.get("rule") or {})
+            row_count, truncated = len(rows), len(rows) > SEND_CAP
+            email = self._compose_email(tmpl, {**definition, "columns": cols}, rows[:SEND_CAP], row_count, sample=False)
         else:
             f = self._filters(definition)
             sort = definition.get("sort") or "-severity,due_date"
@@ -159,6 +172,7 @@ class ReportService:
         correlation_id.set(cid)
         status = "dry_run"
         detail = None
+        mailed: list[tuple[str, str | None]] = []
         try:
             if not dry_run:
                 cfg = self._email_cfg()
@@ -167,11 +181,16 @@ class ReportService:
                                            [field_error("email", "enable sendmail under Notifications")])
                 html_body = email.get("html_send") or email["html"]
                 for addr in recipients:
-                    send_email(
-                        cfg, to=[addr], subject=email["subject"], body=email["text"],
-                        html=html_body,
-                        inline_images={LOGO_CID: (lego_mark_png(), "image/png")},
-                    )
+                    try:
+                        send_email(
+                            cfg, to=[addr], subject=email["subject"], body=email["text"],
+                            html=html_body,
+                            inline_images={LOGO_CID: (lego_mark_png(), "image/png")},
+                        )
+                        mailed.append((addr, None))
+                    except Exception as exc:
+                        mailed.append((addr, str(exc)))
+                        raise
                 status = "sent"
         except ValidationFailed:
             raise
@@ -180,6 +199,8 @@ class ReportService:
             detail = str(exc)[:500]
 
         with self.db.begin() as conn:
+            for addr, why in mailed:
+                record(conn, "report", [addr], email["subject"], p.user_id, refs=[template_id], ok=why is None, detail=why, body=email.get("html_send") or email["html"])
             conn.execute(insert(report_run).values(
                 template_id=template_id, schedule_id=None, triggered_by=p.user_id,
                 kind="send", recipient_count=len(recipients), row_count=row_count,
@@ -470,15 +491,16 @@ class ReportService:
             lines.append(f"…and {total - len(rows)} more not shown in this message.")
         if base:
             lines.append("")
-            lines.append(f"Open Lego: {base}/risks")
+            lines.append(f"Open Lego: {base}/%s" % ("explorer" if definition.get("kind") == "work" else "risks"))
+        path = "explorer" if definition.get("kind") == "work" else "risks"
         # Preview uses data-URI logo; sent mail uses cid: + inline attachment.
         html_preview = report_html(
             title=title, intro=intro, total=total, columns=cols, rows=rows,
-            base_url=base, sample=sample, for_preview=True,
+            base_url=base, sample=sample, for_preview=True, path=path,
         )
         html_send = report_html(
             title=title, intro=intro, total=total, columns=cols, rows=rows,
-            base_url=base, sample=sample, for_preview=False,
+            base_url=base, sample=sample, for_preview=False, path=path,
         )
         return {
             "subject": subject, "text": "\n".join(lines),

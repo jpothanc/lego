@@ -23,6 +23,17 @@ log = logging.getLogger("lego")
 VERSION = "0.1.0"
 
 
+class _Cors(CORSMiddleware):
+    """Asks the settings on every request, so a change in Administration needs no restart."""
+
+    def __init__(self, app, settings: Settings, **kw):
+        super().__init__(app, allow_origins=[], **kw)
+        self.settings = settings
+
+    def is_allowed_origin(self, origin: str) -> bool:
+        return origin in self.settings.cors_origins
+
+
 def create_app(settings: Settings | None = None, db: Database | None = None) -> FastAPI:
     settings = settings or get_settings()
     db = db or Database(settings.database)
@@ -35,10 +46,8 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     )
     app.state.services = Services.build(settings, db)
 
-    if settings.cors_origins:
-        app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_credentials=True,
-                           allow_methods=["*"], allow_headers=["*"],
-                           expose_headers=["X-Correlation-Id", "X-Duration-Ms"])
+    app.add_middleware(_Cors, settings=settings, allow_credentials=True, allow_methods=["*"], allow_headers=["*"],
+                       expose_headers=["X-Correlation-Id", "X-Duration-Ms"])
 
     @app.middleware("http")
     async def _context(request: Request, call_next):
@@ -114,9 +123,61 @@ def _start_expiry_loop(app: FastAPI, every_s: int = 3600) -> None:
     threading.Thread(target=run, name="lego-expiry", daemon=True).start()
 
 
+def _start_work_reminders(app: FastAPI, every_s: int = 1800) -> None:
+    """Emails SWCI leads as prioritised work falls due. Does nothing unless email is on in
+    Administration > Email, and only during the day (server time)."""
+    import threading
+    from datetime import datetime
+
+    def run():
+        while True:
+            try:
+                if 7 <= datetime.now().hour < 19:
+                    r = app.state.services.prio.reminders()
+                    if r["emails"] or r["failed"]:
+                        logging.getLogger("lego.work").info("work reminders: %s", r)
+            except Exception:  # noqa: BLE001 - keep the loop alive; next tick retries
+                logging.getLogger("lego.work").exception("work reminders failed")
+            time.sleep(every_s)
+    threading.Thread(target=run, name="lego-work-reminders", daemon=True).start()
+
+
+def _start_score_freezing(app: FastAPI, every_s: int = 6 * 3600) -> None:
+    """Fixes the scores of periods that have ended (services/scores.py). Harmless to repeat."""
+    import threading
+
+    def run():
+        while True:
+            try:
+                app.state.services.scores.freeze_due()
+            except Exception:  # noqa: BLE001 - keep the loop alive; next tick retries
+                logging.getLogger("lego.scores").exception("score freezing failed")
+            time.sleep(every_s)
+    threading.Thread(target=run, name="lego-scores", daemon=True).start()
+
+
+def _start_mail_queue(app: FastAPI, every_s: int = 10) -> None:
+    """Sends queued emails (services/mailer.py). Sends nothing unless email is on in Administration > Email."""
+    import threading
+
+    def run():
+        while True:
+            try:
+                r = app.state.services.mailer.flush()
+                if any(r.values()):
+                    logging.getLogger("lego.mail").info("emails: %s", r)
+            except Exception:  # noqa: BLE001 - keep the loop alive; next tick retries
+                logging.getLogger("lego.mail").exception("sending queued emails failed")
+            time.sleep(every_s)
+    threading.Thread(target=run, name="lego-mail", daemon=True).start()
+
+
 def get_app() -> FastAPI:
     """Factory for ``uvicorn app.main:get_app --factory``."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     app = create_app()
     _start_expiry_loop(app)
+    _start_work_reminders(app)
+    _start_score_freezing(app)
+    _start_mail_queue(app)
     return app

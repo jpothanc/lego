@@ -1,0 +1,2 @@
+﻿id,enabled,base_url,email_enabled,sendmail_path,from_address,smtp_port,smtp_use_tls,teams_enabled,mail_initiative,mail_work,mail_reminders,remind_before,remind_every,remind_late_every,created_at,created_by,updated_at,updated_by,version
+1,no,,no,/usr/sbin/sendmail,lego@example.com,587,yes,no,yes,yes,yes,5,2,2,2026-11-30 19:45:30,system.seed,2026-12-01 10:37:23,dev.admin,2

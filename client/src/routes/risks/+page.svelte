@@ -1,4 +1,5 @@
 <script lang="ts">
+  import DatePicker from '$lib/components/DatePicker.svelte';
   // Risk Explorer — server-side filtering, sorting and paging; the shared
   // DataGrid gives cell selection, copy, CSV, resize and in-place editing.
   // The URL is the state (shareable, drill-down target).
@@ -810,7 +811,7 @@
       <div class="field">Severity
         <div class="mt"><Select bind:value={bulk.severity_code} placeholder="— unchanged —" clearable
           options={meta.severities.filter((s) => s.active).map((s) => ({ value: s.code, label: s.label, color: s.color }))} /></div></div>
-      <label class="field">Due date<input type="date" bind:value={bulk.due_date} class:invalid={!!bulkErr.due_date} /></label>
+      <label class="field">Due date<span class="dtp"><DatePicker bind:value={bulk.due_date} label="Due date" invalid={!!bulkErr.due_date} /></span></label>
       <div class="field">Move to stream
         <div class="mt"><Select bind:value={bulk.team} placeholder="— unchanged —" clearable options={teamOptions()} /></div></div>
       <div class="field">Add tag
@@ -842,6 +843,7 @@
 {/if}
 
 <style>
+  .dtp { display: block; margin-top: 6px; font-weight: 400; }
   .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px; margin-bottom: 10px; }
   .toolbar :global(.sb) { flex: 1 1 260px; min-width: 200px; }
   .sep { width: 1px; height: 20px; background: var(--border-2); margin: 0 2px; }

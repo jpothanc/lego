@@ -1,0 +1,19 @@
+﻿id,list_key,value,label,color,sort_order,active
+73,criticality,tier1,Tier 1 · Critical,#e60000,0,yes
+74,criticality,tier2,Tier 2 · High,#f97316,10,yes
+75,criticality,tier3,Tier 3 · Medium,#eab308,20,yes
+76,criticality,tier4,Tier 4 · Low,#22c55e,30,yes
+77,app_lifecycle,active,Active,#22c55e,0,yes
+78,app_lifecycle,planned,Planned,#3b82f6,10,yes
+79,app_lifecycle,sunset,Sunset,#f97316,20,yes
+80,app_lifecycle,retired,Retired,#9ca3af,30,yes
+81,likelihood,1,1 · Rare,#22c55e,0,yes
+82,likelihood,2,2 · Unlikely,#84cc16,10,yes
+83,likelihood,3,3 · Possible,#eab308,20,yes
+84,likelihood,4,4 · Likely,#f97316,30,yes
+85,likelihood,5,5 · Almost certain,#e60000,40,yes
+86,impact,1,1 · Minimal,#22c55e,0,yes
+87,impact,2,2 · Minor,#84cc16,10,yes
+88,impact,3,3 · Moderate,#eab308,20,yes
+89,impact,4,4 · Major,#f97316,30,yes
+90,impact,5,5 · Severe,#e60000,40,yes

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import DatePicker from './DatePicker.svelte';
   // Audit log: every change across Lego — who, when, what, old → new, why,
   // from where. Server-side search and paging; export to CSV/Excel with one
   // line per changed field. Pass entityType/entityId to show one record's
@@ -156,7 +157,7 @@
         options={[{ value: 'today', label: 'Today' }, { value: '7d', label: 'Last 7 days' }, { value: '14d', label: 'Last 14 days' },
                   { value: '30d', label: 'Last 30 days' }, { value: 'custom', label: 'Custom range…' }]} /></div>
       {#if range === 'custom'}
-        <input type="date" bind:value={from} aria-label="From" /><span class="muted small">to</span><input type="date" bind:value={to} aria-label="To" />
+        <span class="dt"><DatePicker size="sm" bind:value={from} label="From" /></span><span class="muted small">to</span><span class="dt"><DatePicker size="sm" bind:value={to} label="To" /></span>
       {/if}
       {#if activeFilters}<button class="btn ghost sm" onclick={clearAll}>Clear</button>{/if}
       <span class="spacer"></span>
@@ -234,8 +235,9 @@
 {/if}
 
 <style>
+  .dt { width: 140px; }
   .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
-  .stat { padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; text-align: left; font: inherit; color: inherit; border: 1px solid var(--border-1); background: var(--bg-1); border-radius: var(--radius-md); }
+  .stat { padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; text-align: left; font: inherit; color: inherit; border: 0; background: var(--tile-bg); border-radius: 20px; }
   button.stat { cursor: pointer; }
   button.stat:hover { border-color: var(--border-3); background: var(--bg-2); }
   button.stat.on { border-color: color-mix(in srgb, var(--accent) 45%, var(--border-2)); background: var(--nav-active-bg); }
@@ -244,7 +246,6 @@
   .stat em { font-style: normal; font-size: var(--text-sm); color: var(--text-4); }
   .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px; border-bottom: 1px solid var(--border-1); }
   .filters :global(.sb) { flex: 1 1 300px; min-width: 220px; }
-  .filters input[type='date'] { height: 26px; padding: 0 6px; font-size: var(--text-sm); }
   .rng { width: 150px; }
   .hint { font-size: var(--text-sm); color: var(--text-4); }
   .act { display: inline-flex; height: 20px; align-items: center; padding: 0 8px; border-radius: 999px; font-size: var(--text-sm); font-weight: 600; background: var(--bg-3); color: var(--text-2); }

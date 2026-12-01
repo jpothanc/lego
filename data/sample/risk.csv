@@ -1,0 +1,1 @@
+﻿id,risk_key,title,description,category_code,severity_code,status_code,risk_owner,remediation_owner,remediation_plan,due_date,source_ref,closed_at,attributes,search_text,assigned_team_id,likelihood,impact,inherent_score,residual_likelihood,residual_impact,residual_score,accepted_until,archived_at,archived_by,created_at,created_by,updated_at,updated_by,version

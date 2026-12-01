@@ -6,6 +6,7 @@
   import { pushEscape } from '$lib/escape';
   import { ago } from '$lib/format';
   import { inbox, refreshInbox } from '$lib/inbox.svelte';
+  import { isSwciLead, risksOn } from '$lib/session.svelte';
   import type { InboxItem } from '$lib/types';
 
   let open = $state(false);
@@ -25,7 +26,9 @@
   async function openItem(i: InboxItem) {
     open = false;
     if (!i.read) api.post('/api/v1/inbox/read', { ids: [i.id] }).then(refreshInbox).catch(() => {});
-    if (i.risk_id) goto(`/risks/${i.risk_id}`);
+    if (isSwciLead()) goto('/my', { invalidateAll: true });
+    else if (i.risk_id && risksOn()) goto(`/risks/${i.risk_id}`);
+    else goto('/inbox');
   }
   async function readAll() {
     await api.post('/api/v1/inbox/read', {});
@@ -62,11 +65,11 @@
                 <span class="when">{ago(i.created_at)}</span></span>
             </button>
           {:else}
-            <div class="none">You're all caught up.<br /><span class="muted small">Follow a risk to hear about its changes.</span></div>
+            <div class="none">You're all caught up.<br /><span class="muted small">{isSwciLead() || !risksOn() ? 'New priorities and reminders appear here.' : 'Follow a risk to hear about its changes.'}</span></div>
           {/each}
         {/if}
       </div>
-      <a class="all" href="/inbox" onclick={() => (open = false)}>Open inbox →</a>
+      {#if !isSwciLead()}<a class="all" href="/inbox" onclick={() => (open = false)}>Open inbox →</a>{/if}
     </div>
   {/if}
 </div>

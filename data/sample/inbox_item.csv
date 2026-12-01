@@ -1,0 +1,30 @@
+﻿id,user_id,kind,risk_id,title,body,actor,created_at,read_at
+25,j.park,work,,Initiative assigned · Password Rotation,Rotate service account passwords that are older than policy allows.,dev.admin,2026-11-30 19:45:31,
+26,m.chen,work,,Initiative assigned · Password Rotation,Rotate service account passwords that are older than policy allows.,dev.admin,2026-11-30 19:45:31,
+27,j.park,work,,Initiative assigned · Yearly Affirmations & Reviews,Scheduled yearly affirmations and reviews each SWCI has to complete.,dev.admin,2026-11-30 19:45:31,
+28,e.novak,work,,"SWCI-1001 · 1 item for you, by 2026-12-11",Please affirm before the audit,b.lee,2026-11-30 19:45:31,
+29,e.novak,work,,"SWCI-1001 · 1 item for you, by 2026-12-08",Expires soon,b.lee,2026-11-30 19:45:31,
+30,e.novak,work,,"SWCI-1002 · 1 item for you, by 2026-12-05",Most urgent,b.lee,2026-11-30 19:45:31,2026-12-01 00:32:26
+31,b.lee,work,,SWCI-1002 · Password Rotation: Blocked,Waiting for the vault team to onboard the account,e.novak,2026-11-30 19:45:31,
+32,r.fischer,work,,"SWCI-1003 · 1 item for you, by 2026-12-15",,b.lee,2026-11-30 19:45:31,
+33,b.lee,work,,SWCI-1003 · Yearly Affirmations & Reviews: Affirmed — please sign off,Classification checked with the data owner,r.fischer,2026-11-30 19:45:31,
+34,b.lee,work,,SWCI-1002 · Password Rotation: Affirmed — please sign off,,e.novak,2026-11-30 23:47:28,2026-12-01 06:08:57
+35,j.park,work,,Initiative assigned · Yearly Affirmations & Reviews (copy),Scheduled yearly affirmations and reviews each SWCI has to complete.,dev.admin,2026-12-01 00:46:42,
+36,e.novak,work,,SWCI-1002 · Password Rotation accepted — verify externally,svc_sog_app · Gateway hosts · Application,b.lee,2026-12-01 05:55:24,
+37,e.novak,work,,SWCI-1002 · Password Rotation marked complete,svc_sog_app · Gateway hosts · Application,b.lee,2026-12-01 05:55:49,2026-12-01 13:06:56
+41,m.chen,work,,Initiative assigned · Broadcom Exit,Move off Broadcom products before the contract ends.,b.lee,2026-12-01 10:29:53,
+42,e.novak,work,,SWCI-1001 · Yearly Affirmations & Reviews is no longer a priority,AFF-101 · User access review · FY2026,b.lee,2026-12-01 10:35:23,2026-12-01 12:55:17
+43,k.ito,work,,Initiative assigned · PCI DSS Remediation,Close the findings of the PCI assessment before the recertification.,dev.admin,2026-12-01 11:02:13,
+44,k.ito,work,,Initiative assigned · Java 8 Retirement,Move every service off Java 8 before support ends.,dev.admin,2026-12-01 11:02:14,
+45,l.meyer,work,,Initiative assigned · Java 8 Retirement,Move every service off Java 8 before support ends.,dev.admin,2026-12-01 11:02:14,
+46,a.silva,work,,"SWCI-2003 · 1 item for you, by 2026-12-07",Assessor comes back for this one,p.costa,2026-12-01 11:02:14,
+47,d.ross,work,,"SWCI-2001 · 1 item for you, by 2026-12-13",,p.costa,2026-12-01 11:02:14,
+48,d.ross,work,,"SWCI-2002 · 1 item for you, by 2027-01-10",,p.costa,2026-12-01 11:02:14,
+49,p.costa,work,,SWCI-2002 · Java 8 Retirement: Blocked,Vendor adapter needs a Java 17 build,d.ross,2026-12-01 11:02:14,
+50,a.silva,work,,"SWCI-2004 · 1 item for you, by 2026-12-19",,p.costa,2026-12-01 11:02:14,
+51,p.costa,work,,SWCI-2004 · PCI DSS Remediation: Completed — please sign off,Audit log shipped to the central store,a.silva,2026-12-01 11:02:14,
+53,e.novak,work,,"SWCI-1001 · 4 items for you, first due 2026-12-11",,j.park,2026-12-01 12:21:43,2026-12-01 12:40:36
+54,b.lee,work,,SWCI-1001 · Broadcom Exit accepted,ordrtr-esx-01 · VMware vSphere · 7.0 U3,e.novak,2026-12-01 13:06:59,
+55,j.park,work,,SWCI-1001 · Broadcom Exit accepted,ordrtr-esx-01 · VMware vSphere · 7.0 U3,e.novak,2026-12-01 13:06:59,
+56,b.lee,work,,SWCI-1001 · Broadcom Exit: Completed — please sign off,,e.novak,2026-12-01 13:07:12,
+57,j.park,work,,SWCI-1001 · Broadcom Exit: Completed — please sign off,,e.novak,2026-12-01 13:07:12,

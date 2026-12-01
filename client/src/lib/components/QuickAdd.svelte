@@ -1,4 +1,5 @@
 <script lang="ts">
+  import DatePicker from './DatePicker.svelte';
   // Quick add — raise a risk in a few keystrokes from anywhere.
   // Title → SWCI → category → severity → Ctrl+Enter. Due date defaults from
   // the severity SLA; last SWCI/category/severity are remembered; required
@@ -195,7 +196,7 @@
       <div class="two">
         <div class="field">Stream<div class="mt"><Select bind:value={teamId} options={teamOptions()} clearable placeholder="From the application" /></div></div>
         <div class="field">Remediation owner<div class="mt"><Select bind:value={owner} options={userOptions(owner)} remoteSearch={searchPeople} allowCustom clearable placeholder="Optional" /></div></div>
-        <label class="field">Due date<input type="date" bind:value={due} class:invalid={!!errors.due_date} />
+        <label class="field">Due date<span class="dtp"><DatePicker bind:value={due} label="Due date" invalid={!!errors.due_date} /></span>
           <span class="hint">{due ? '' : slaDate ? `Defaults to ${slaDate} (${sev?.label} SLA)` : 'Optional'}</span></label>
       </div>
 
@@ -229,11 +230,12 @@
 {/if}
 
 <style>
+  .dtp { display: block; margin-top: 6px; font-weight: 400; }
   .scrim { position: fixed; inset: 0; z-index: 45; background: var(--overlay); }
   .drawer {
     position: fixed; z-index: 46; top: 0; right: 0; bottom: 0; width: min(480px, 100vw);
     display: flex; flex-direction: column; background: var(--bg-1);
-    border-left: 1px solid var(--border-2); border-top: 3px solid var(--accent-strong); box-shadow: var(--shadow-lg);
+    border-left: 1px solid var(--border-2); box-shadow: var(--shadow-lg);
     animation: slide 0.16s ease-out;
   }
   @keyframes slide { from { transform: translateX(24px); opacity: 0; } }
@@ -246,7 +248,7 @@
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
   .pill { height: 26px; padding: 0 11px; border-radius: 999px; border: 1px solid var(--border-2); background: var(--bg-1); color: var(--text-2); font: inherit; font-size: var(--text-sm); font-weight: 500; cursor: pointer; }
   .pill:hover { border-color: var(--border-3); }
-  .pill.on { background: var(--text-1); color: var(--bg-1); border-color: var(--text-1); }
+  .pill.on { background: var(--sel); color: var(--sel-fg); border-color: var(--sel); }
   .seg { display: grid; grid-template-columns: repeat(auto-fit, minmax(80px, 1fr)); gap: 6px; margin-top: 6px; }
   .seg button { display: flex; align-items: center; justify-content: center; gap: 6px; height: 32px; border: 1px solid var(--border-2); border-radius: var(--radius-sm); background: var(--bg-1); color: var(--text-2); font: inherit; font-size: var(--text-md); font-weight: 600; cursor: pointer; }
   .seg i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }

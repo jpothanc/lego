@@ -1,0 +1,12 @@
+﻿user_id,display_name,email,role,active,created_at,created_by,updated_at,updated_by,version
+b.lee,Brian Lee,b.lee@example.internal,user,yes,2026-11-30 19:45:30,dev.admin,2026-11-30 19:45:30,dev.admin,1
+m.chen,Mei Chen,m.chen@example.internal,risk_member,yes,2026-11-30 19:45:30,dev.admin,2026-11-30 19:45:30,dev.admin,1
+j.park,Jin Park,j.park@example.internal,risk_member,yes,2026-11-30 19:45:30,dev.admin,2026-11-30 19:45:30,dev.admin,1
+e.novak,Elena Novak,e.novak@example.internal,swci_lead,yes,2026-11-30 19:45:30,dev.admin,2026-11-30 19:45:30,dev.admin,1
+r.fischer,Rafael Fischer,r.fischer@example.internal,swci_lead,yes,2026-11-30 19:45:30,dev.admin,2026-11-30 19:45:30,dev.admin,1
+s.okafor,Simone Okafor,s.okafor@example.internal,swci_lead,yes,2026-11-30 19:45:31,dev.admin,2026-11-30 19:45:31,dev.admin,1
+p.costa,Paula Costa,p.costa@example.internal,user,yes,2026-12-01 11:02:13,dev.admin,2026-12-01 11:02:13,dev.admin,1
+k.ito,Kenji Ito,k.ito@example.internal,risk_member,yes,2026-12-01 11:02:13,dev.admin,2026-12-01 11:02:13,dev.admin,1
+l.meyer,Lena Meyer,l.meyer@example.internal,risk_member,yes,2026-12-01 11:02:13,dev.admin,2026-12-01 11:02:13,dev.admin,1
+d.ross,Daniel Ross,d.ross@example.internal,swci_lead,yes,2026-12-01 11:02:13,dev.admin,2026-12-01 11:02:13,dev.admin,1
+a.silva,Ana Silva,a.silva@example.internal,swci_lead,yes,2026-12-01 11:02:13,dev.admin,2026-12-01 11:02:13,dev.admin,1

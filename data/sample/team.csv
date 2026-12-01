@@ -1,0 +1,3 @@
+﻿id,code,name,description,email,color,active,created_at,created_by,updated_at,updated_by,version
+4,trading,Trading Technology,The SWCIs in this demo,,#0f766e,yes,2026-11-30 19:45:31,dev.admin,2026-11-30 19:45:31,dev.admin,1
+5,payments,Payments Technology,"A second stream: other people, other SWCIs",,#2563eb,yes,2026-12-01 11:02:13,dev.admin,2026-12-01 11:02:13,dev.admin,1

@@ -8,6 +8,7 @@
   // suggestion lists. The menu is position:fixed so it is never clipped by
   // grids, drawers or modals.
   import { onMount, tick } from 'svelte';
+  import { portal } from '$lib/portal';
 
   let {
     value = $bindable(),
@@ -180,7 +181,7 @@
 </button>
 
 {#if open}
-  <div bind:this={menu} class="menu" class:up={pos.up} role="listbox" tabindex="-1" onkeydown={keys}
+  <div bind:this={menu} use:portal class="menu" class:up={pos.up} role="listbox" tabindex="-1" onkeydown={keys}
     style="left:{pos.left}px; top:{pos.top}px; width:{pos.width}px; max-height:{pos.maxH}px">
     {#if withSearch}
       <div class="search">
@@ -211,13 +212,13 @@
 
 <style>
   .sel {
-    display: flex; align-items: center; gap: 7px; width: 100%; height: 32px; padding: 0 8px 0 10px;
-    background: var(--bg-1); color: var(--text-1); border: 1px solid var(--border-2); border-radius: var(--radius-sm);
+    display: flex; align-items: center; gap: 7px; width: 100%; height: 36px; padding: 0 10px 0 12px;
+    background: var(--field); color: var(--text-1); border: 1px solid var(--field-line); border-radius: 10px;
     font: inherit; font-size: var(--text-md); text-align: left; cursor: pointer; transition: border-color 0.12s, box-shadow 0.12s;
   }
-  .sel.sm { height: 26px; font-size: var(--text-sm); padding: 0 6px 0 8px; }
+  .sel.sm { height: 30px; font-size: var(--text-md); padding: 0 8px 0 10px; border-radius: 9px; }
   .sel:hover:not(:disabled) { border-color: var(--border-3); }
-  .sel:focus-visible, .sel.open { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-glow); }
+  .sel:focus-visible, .sel.open { outline: none; border-color: var(--focus); box-shadow: 0 0 0 4px var(--ring); background: var(--bg-1); }
   .sel:disabled { opacity: 0.55; cursor: not-allowed; }
   .sel.invalid { border-color: var(--error); }
   .v { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
@@ -229,25 +230,25 @@
   .clr:hover { background: var(--bg-3); color: var(--text-1); }
   .menu {
     position: fixed; z-index: 200; display: flex; flex-direction: column; overflow: hidden;
-    background: var(--bg-elev); border: 1px solid var(--border-2); border-radius: var(--radius-md);
-    box-shadow: var(--shadow-lg); animation: pop 0.12s ease-out; outline: none;
+    background: var(--glass); border: 0; border-radius: 14px; backdrop-filter: blur(22px) saturate(1.7);
+    box-shadow: 0 0 0 1px var(--glass-line), var(--shadow-float); animation: pop 0.17s cubic-bezier(.2, .9, .25, 1); outline: none;
   }
   .menu.up { transform: translateY(-100%); animation-name: popup; }
   @keyframes pop { from { opacity: 0; margin-top: -4px; } }
   @keyframes popup { from { opacity: 0; margin-top: 4px; } }
-  .search { display: flex; align-items: center; gap: 6px; padding: 7px 9px; border-bottom: 1px solid var(--border-1); color: var(--text-4); }
+  .search { display: flex; align-items: center; gap: 8px; padding: 10px 13px; border-bottom: 1px solid var(--border-1); color: var(--text-4); }
   .search input { flex: 1; border: 0; background: transparent; padding: 0; outline: none; font-size: var(--text-md); min-width: 0; }
   .x {
     flex: none; width: 18px; height: 18px; border: 0; border-radius: 50%; background: none;
     color: var(--text-4); cursor: pointer; font-size: 14px; line-height: 1; display: grid; place-items: center; padding: 0;
   }
   .x:hover { background: var(--bg-3); color: var(--text-1); }
-  .opts { overflow: auto; padding: 4px; }
+  .opts { overflow: auto; padding: 6px; }
   .opts button {
-    display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 9px; border: 0; border-radius: var(--radius-sm);
+    display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 0; border-radius: 9px;
     background: none; color: var(--text-1); font: inherit; font-size: var(--text-md); text-align: left; cursor: pointer;
   }
-  .opts button.hi { background: var(--row-selected); }
+  .opts button.hi { background: var(--wash); }
   .opts button.on { font-weight: 600; }
   .opts button:disabled { opacity: 0.45; cursor: not-allowed; }
   .l { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

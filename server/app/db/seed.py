@@ -193,7 +193,12 @@ def reset(db: Database) -> None:
         if not db.is_sqlite:
             conn.execute(text(toggle.format("DISABLE")))
         from app.db.tables import inbox_item, risk_approval, risk_follow
-        for t in (inbox_item, risk_follow, risk_approval, team_member, team, report_run, report_schedule, report_template,
+        from app.db.tables import initiative_item, initiative_schema, schema_template
+        from app.db.tables import app_setting, initiative_owner, risk_evidence_file
+        for t in (app_setting, initiative_owner, risk_evidence_file):
+            conn.execute(delete(t))
+        from app.db.tables import mail_queue, swci_lead, swci_score, swci_score_note, work_priority, work_reminder, work_update
+        for t in (mail_queue, swci_score_note, swci_score, work_reminder, work_update, work_priority, swci_lead, initiative_item, initiative_schema, schema_template, inbox_item, risk_follow, risk_approval, team_member, team, report_run, report_schedule, report_template,
                   notification_delivery, notification_rule, notification_setting,
                   email_group_member, email_group,
                   app_user, role_permission, import_batch, value_list_item, value_list,
@@ -356,10 +361,13 @@ def seed_samples(db: Database, n_risks: int = 160, rnd_seed: int = 7) -> None:
         from app.db.tables import app_user as _u
         names = {"a.khan": "Aisha Khan", "b.lee": "Brian Lee", "c.martin": "Claire Martin", "d.okafor": "David Okafor",
                  "e.rossi": "Elena Rossi", "f.chen": "Feng Chen", "g.patel": "Gita Patel", "h.schmidt": "Hans Schmidt",
-                 "i.nakamura": "Ichiro Nakamura", "j.silva": "Joana Silva"}
+                 "i.nakamura": "Ichiro Nakamura", "j.silva": "Joana Silva",
+                 "m.chen": "Mei Chen", "j.park": "Jin Park"}
+        risk_team = {"m.chen", "j.park"}
         have = {r[0] for r in conn.execute(select(_u.c.user_id))}
         conn.execute(insert(_u), [{"user_id": u, "display_name": n, "email": u + "@example.internal",
-                                   "role": "admin" if u == "a.khan" else "user", "active": True,
+                                   "role": ("admin" if u == "a.khan" else "risk_member" if u in risk_team else "user"),
+                                   "active": True,
                                    "created_at": now, "created_by": SEED_USER, "updated_at": now,
                                    "updated_by": SEED_USER, "version": 1} for u, n in names.items() if u not in have])
         # A couple of explicit grants so scoped users have something to see.
@@ -385,7 +393,9 @@ def seed_initiatives(db: Database, rnd_seed: int = 11) -> dict:
         keep = {c for c, *_ in INITIATIVES}
         stale = [r[0] for r in conn.execute(select(initiative.c.id).where(~initiative.c.code.in_(keep)))]
         if stale:
+            from app.db.tables import initiative_owner as _io
             conn.execute(delete(risk_initiative).where(risk_initiative.c.initiative_id.in_(stale)))
+            conn.execute(delete(_io).where(_io.c.initiative_id.in_(stale)))
             conn.execute(delete(initiative).where(initiative.c.id.in_(stale)))
         open_codes = [r[0] for r in conn.execute(select(status.c.code).where(status.c.is_open == True))]  # noqa: E712
         existing = {r[0]: r[1] for r in conn.execute(select(initiative.c.code, initiative.c.id))}

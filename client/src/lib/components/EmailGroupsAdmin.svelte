@@ -167,7 +167,7 @@
       <div class="card-head">
         <div>
           <h3>Email groups</h3>
-          <p class="hint">1) Create or open a group on the left · 2) Paste email addresses on the right</p>
+          <p class="hint">Addresses that get reports and SWCI emails together</p>
         </div>
         <button class="btn sm primary" onclick={startNew}><Icon name="plus" size={13} />New group</button>
       </div>
@@ -188,8 +188,8 @@
     <div class="card side">
       {#if !detail}
         <div class="placeholder">
-          <strong>Where to add emails</strong>
-          <p>Open a group from the list (or create one). Then paste addresses here — one per line.</p>
+          <Icon name="inbox" size={26} /><strong>{groups.length ? 'Choose a group' : 'No group chosen'}</strong>
+          <p>{groups.length ? 'Its addresses appear here.' : 'Create a group, then paste its addresses here, one per line.'}</p>
         </div>
       {:else}
         <div class="card-head">
@@ -277,11 +277,9 @@
   .sub { font-size: var(--text-sm); color: var(--text-4); }
   .mono { font-family: var(--font-mono); font-size: var(--text-xs); }
   .side { position: sticky; top: calc(var(--header-h) + 12px); min-height: 420px; }
-  .placeholder { padding: 28px 20px; color: var(--text-3); }
-  .placeholder strong { display: block; color: var(--text-1); font-size: var(--text-lg); margin-bottom: 8px; }
-  .placeholder p { margin: 0; font-size: var(--text-md); line-height: 1.45; max-width: 28ch; }
+  .placeholder { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 380px; padding: 28px 20px; text-align: center; color: var(--text-4); } .placeholder strong { color: var(--text-1); font-size: 16px; margin-top: 10px; } .placeholder p { margin: 0; max-width: 30ch; line-height: 1.5; }
   .add-block { padding: 10px 12px 14px; border-bottom: 1px solid var(--border-1); display: flex; flex-direction: column; gap: 8px; }
-  .section-label { font-size: var(--text-sm); font-weight: 600; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.04em; }
+  .section-label { font-size: var(--text-sm); font-weight: 620; color: var(--text-2); }
   .grow { flex: 1; min-width: 0; }
   .paste {
     width: 100%; min-height: 130px; resize: vertical; font: inherit; font-family: var(--font-mono);

@@ -96,7 +96,7 @@
     if (!app) return;
     f = { name: app.name, owner: app.owner, engineering_team: app.engineering_team, business_area: app.business_area,
           region: app.region, criticality: app.criticality, lifecycle: app.lifecycle, description: app.description,
-          stream_id: app.stream_id ? String(app.stream_id) : null };
+          crew: app.crew, stream_id: app.stream_id ? String(app.stream_id) : null };
     attrs = { ...app.attributes }; errs = {}; editing = true;
   }
   async function save() {
@@ -127,13 +127,14 @@
       </div>
       <div class="row">
         {#if can('risk.create')}<button class="btn sm primary" onclick={() => openQuickAdd({ application: { id: app.id, swci: app.swci, name: app.name } })}><Icon name="plus" size={14} />Add risk</button>{/if}
+        <a class="btn sm" href="/work/{app.id}"><Icon name="check" size={14} />Priorities</a>
         <a class="btn sm" href={drill({})}><Icon name="list" size={14} />All {s.kpis.total} risks</a>
         {#if app.can_edit}<button class="btn sm" onclick={startEdit}><Icon name="edit" size={13} />Edit profile</button>{/if}
       </div>
     </div>
 
     <div class="profile card">
-      {#each [['Stream', teamOf(app.stream_id)?.name], ['Owner', personName(app.owner)], ['Engineering team', app.engineering_team], ['Business area', app.business_area], ['Region', app.region], ['Criticality', listLabel('criticality', app.criticality)], ['Lifecycle', listLabel('app_lifecycle', app.lifecycle)]] as [l, v]}
+      {#each [['Stream', teamOf(app.stream_id)?.name], ['Owner', personName(app.owner)], ['Crew', app.crew], ['Engineering team', app.engineering_team], ['Business area', app.business_area], ['Region', app.region], ['Criticality', listLabel('criticality', app.criticality)], ['Lifecycle', listLabel('app_lifecycle', app.lifecycle)]] as [l, v]}
         <div><span>{l}</span><b>{v ?? '—'}</b></div>
       {/each}
       {#each appFields() as d (d.key)}
@@ -209,7 +210,7 @@
       <div class="field">Application owner<div class="mt"><Select bind:value={f.owner} options={userOptions(f.owner)} remoteSearch={searchPeople} allowCustom clearable placeholder="Choose a person…" /></div></div>
       <div class="field">Stream<div class="mt"><Select bind:value={f.stream_id} options={teamOptions(app?.stream_id)} clearable placeholder="No stream" invalid={!!errs.stream_id} /></div>
         {#if errs.stream_id}<span class="field-error">{errs.stream_id}</span>{:else}<span class="muted small">New risks go to this stream. To move existing risks too, use Applications → Assign to stream.</span>{/if}</div>
-      {#each [['engineering_team', 'engineering_team', 'Engineering team'], ['business_area', 'business_area', 'Business area'], ['region', 'region', 'Region'], ['criticality', 'criticality', 'Criticality'], ['lifecycle', 'app_lifecycle', 'Lifecycle']] as [col, lk, label]}
+      {#each [['crew', 'crew', 'Crew'], ['engineering_team', 'engineering_team', 'Engineering team'], ['business_area', 'business_area', 'Business area'], ['region', 'region', 'Region'], ['criticality', 'criticality', 'Criticality'], ['lifecycle', 'app_lifecycle', 'Lifecycle']] as [col, lk, label]}
         <div class="field">{label}
           <div class="mt"><Select bind:value={f[col]} options={listOptions(lk, f[col])} allowCustom={!valueList(lk)?.strict}
             clearable={col !== 'lifecycle'} invalid={!!errs[col]} placeholder="Choose…" /></div>

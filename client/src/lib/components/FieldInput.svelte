@@ -1,4 +1,5 @@
 <script lang="ts">
+  import DatePicker from './DatePicker.svelte';
   // Renders one custom field from its metadata definition.
   import type { FieldDef } from '$lib/types';
   import Select from './Select.svelte';
@@ -24,11 +25,11 @@
   {:else if def.data_type === 'number'}
     <input id={uid} type="number" step="any" bind:value min={def.validation?.min} max={def.validation?.max} class:invalid={!!error} />
   {:else if def.data_type === 'date'}
-    <input id={uid} type="date" bind:value class:invalid={!!error} />
+    <span class="sel"><DatePicker id={uid} bind:value invalid={!!error} /></span>
   {:else if def.data_type === 'boolean'}
-    <span class="bool">
-      <input id={uid} type="checkbox" checked={!!value} onchange={(e) => (value = (e.target as HTMLInputElement).checked)} />
-      <span class="muted">{value ? 'Yes' : 'No'}</span>
+    <span class="yn" role="radiogroup" aria-label={def.label}>
+      <button type="button" id={uid} role="radio" aria-checked={value === true} class:on={value === true} onclick={() => (value = value === true && !def.required ? null : true)}>Yes</button>
+      <button type="button" role="radio" aria-checked={value === false} class:on={value === false} onclick={() => (value = value === false && !def.required ? null : false)}>No</button>
     </span>
   {:else if def.data_type === 'dropdown'}
     <span class="sel"><Select bind:value invalid={!!error} clearable placeholder="Choose…"
@@ -46,7 +47,8 @@
 </div>
 
 <style>
-  .bool { display: flex; align-items: center; gap: 8px; height: 30px; margin-top: 4px; }
+  .yn { display: flex; width: fit-content; margin-top: 6px; padding: 3px; border-radius: 13px; background: var(--wash); } .yn button { min-width: 64px; padding: 7px 16px; border: 0; border-radius: 10px; background: none; color: var(--text-3); font: inherit; font-weight: 600; cursor: pointer; } .yn .on { background: var(--bg-elev); color: var(--text-1); box-shadow: var(--shadow-sm); }
+  .multi .chip { height: 32px; padding: 0 13px; border-radius: 999px; cursor: pointer; } .multi .chip.accent { background: var(--sel); color: var(--sel-fg); box-shadow: none; }
   .multi { display: flex; flex-wrap: wrap; gap: 5px; padding: 3px 0; margin-top: 4px; }
   .hint { display: block; margin-top: 3px; }
   .sel { display: block; margin-top: 4px; font-weight: 400; }

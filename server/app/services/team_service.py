@@ -15,9 +15,9 @@ from sqlalchemy.exc import IntegrityError
 from app.core.context import utcnow
 from app.core.errors import Conflict, Forbidden, NotFound, ValidationFailed, field_error
 from app.db.engine import Database
-from app.db.tables import app_user, application, risk, team, team_member
+from app.db.tables import app_user, application, initiative, risk, team, team_member
 from app.security.principal import Principal
-from app.services import audit
+from app.services import audit, streams
 from app.services.meta_service import invalidate_lookups
 
 CODE_RE = re.compile(r"^[a-z0-9][a-z0-9_\-]{1,59}$")
@@ -46,22 +46,27 @@ class TeamService:
         members: dict[int, list] = {t["id"]: [] for t in teams}
         if teams:
             rows = conn.execute(
-                select(team_member.c.team_id, team_member.c.user_id, team_member.c.role, app_user.c.display_name)
+                select(team_member.c.team_id, team_member.c.user_id, team_member.c.role, app_user.c.display_name, app_user.c.role.label("level"))
                 .select_from(team_member.outerjoin(app_user, func.lower(app_user.c.user_id) == func.lower(team_member.c.user_id)))
                 .where(team_member.c.team_id.in_(list(members)))
                 .order_by(case((team_member.c.role == "stream_lead", 0), (team_member.c.role == "risk_lead", 1), else_=2),
                           app_user.c.display_name)).mappings()
             for m in rows:
                 members[m["team_id"]].append({"user_id": m["user_id"], "role": m["role"],
-                                              "display_name": m["display_name"] or m["user_id"]})
+                                              "display_name": m["display_name"] or m["user_id"], "level": m["level"]})
         counts = dict(conn.execute(select(risk.c.assigned_team_id, func.count()).where(
             risk.c.assigned_team_id.isnot(None), risk.c.archived_at.is_(None))
                                    .group_by(risk.c.assigned_team_id)).all())
+        apps = dict(conn.execute(select(application.c.stream_id, func.count()).where(
+            application.c.stream_id.isnot(None)).group_by(application.c.stream_id)).all())
+        inis = dict(conn.execute(select(initiative.c.stream_id, func.count()).where(
+            initiative.c.stream_id.isnot(None), initiative.c.archived_at.is_(None)).group_by(initiative.c.stream_id)).all())
         out = []
         for t in teams:
             out.append({"id": t["id"], "code": t["code"], "name": t["name"], "description": t["description"],
                         "email": t["email"], "color": t["color"], "active": bool(t["active"]),
                         "members": members[t["id"]], "risk_count": int(counts.get(t["id"], 0)),
+                        "swci_count": int(apps.get(t["id"], 0)), "initiative_count": int(inis.get(t["id"], 0)),
                         "updated_at": _iso(t["updated_at"]), "updated_by": t["updated_by"], "version": t["version"]})
         return out
 
@@ -70,7 +75,8 @@ class TeamService:
         with self.db.read() as conn:
             mine = [r[0] for r in conn.execute(select(team_member.c.team_id).where(
                 func.lower(team_member.c.user_id) == p.user_id.lower()))]
-            return {"items": self._teams(conn, include_inactive=False), "mine": mine}
+            own = None if streams.everything(p) else streams.ids(conn, p)
+            return {"items": [t for t in self._teams(conn, include_inactive=False) if own is None or t["id"] in own], "mine": mine}
 
     def list(self, p: Principal) -> list[dict]:
         p.require("admin.users")
@@ -147,6 +153,18 @@ class TeamService:
             if used:
                 raise Conflict("%s has %d risk(s) assigned. Reassign them or deactivate the team instead."
                                % (cur["name"], used), {"in_use": used})
+            from app.db.tables import initiative_item
+            rows = conn.execute(select(func.count()).select_from(initiative_item)
+                                .where(initiative_item.c.stream_id == tid)).scalar()
+            apps = conn.execute(select(func.count()).select_from(application)
+                                .where(application.c.stream_id == tid)).scalar()
+            own = conn.execute(select(func.count()).select_from(initiative).where(initiative.c.stream_id == tid)).scalar()
+            if own:
+                raise Conflict("%s still has %d initiative(s), archived ones included. Move them to another stream or deactivate the stream."
+                               % (cur["name"], own), {"initiatives": own})
+            if rows or apps:
+                raise Conflict("%s still has %d application(s) and %d initiative row(s). Move them or deactivate the stream."
+                               % (cur["name"], apps, rows), {"applications": apps, "items": rows})
             conn.execute(delete(team_member).where(team_member.c.team_id == tid))
             conn.execute(delete(team).where(team.c.id == tid))
             audit.write(conn, actor=p.user_id, entity_type="team", entity_id=tid, action="deleted",
@@ -202,6 +220,12 @@ class TeamService:
             audit.write(conn, actor=p.user_id, entity_type="user", entity_id=uid, action="created",
                         changes=[{"field": "role", "old": None, "new": "user"},
                                  {"field": "stream", "old": None, "new": tid}], reason="Added to a stream")
+        if conn.execute(select(app_user.c.role).where(func.lower(app_user.c.user_id) == uid)).scalar() == "swci_lead":
+            raise ValidationFailed("That person is a SWCI lead.", [field_error(
+                "user_id", "SWCI leads only see their assigned work. Give them the User access level first")])
+        if role != "member" and conn.execute(select(app_user.c.role).where(func.lower(app_user.c.user_id) == uid)).scalar() == "risk_member":
+            raise ValidationFailed("That person is risk team.", [field_error(
+                "role", "Risk team people are members of a stream. Give them the User access level to make them a lead")])
         if existing == role:
             return
         if existing:
@@ -285,7 +309,10 @@ class TeamService:
                 keys = ("open", "overdue", "unassigned", "due_7", "high_score", "top_sev")
                 return {k: int((r or {}).get(k) or 0) for k in keys}
             items = []
+            own = None if streams.everything(p) else streams.ids(conn, p)
             for t in self._teams(conn, include_inactive=False):
+                if own is not None and t["id"] not in own:
+                    continue
                 t.update(stats=block(stats.get(t["id"])), mine=t["id"] in mine, my_role=roles.get(t["id"]),
                          applications=int(apps.get(t["id"], 0)),
                          can_manage=p.can("admin.users") or roles.get(t["id"]) in ("stream_lead", "risk_lead"))

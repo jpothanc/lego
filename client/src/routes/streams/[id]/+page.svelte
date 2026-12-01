@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { risksOn } from '$lib/session.svelte';
   // Stream page — the stream lead's overview: queue health, who carries what,
   // the unassigned items (one-click assignment), people and applications.
   import { page } from '$app/state';
@@ -13,6 +14,7 @@
   import { can, personName, session } from '$lib/session.svelte';
   import { toast } from '$lib/toast.svelte';
   import type { Page, Risk, Summary, Team, TeamMember } from '$lib/types';
+  import { giveAccess } from '$lib/access.svelte';
   import StreamMembers from '$lib/components/StreamMembers.svelte';
   import { names, ROLE_LABEL, withRole } from '$lib/streams';
 
@@ -86,13 +88,14 @@
         </div>
       </div>
       <div class="row">
+        {#if !risksOn()}<a class="btn sm" href="/?stream={id}"><Icon name="dashboard" size={14} />Control Tower</a><a class="btn sm" href="/explorer?stream={id}"><Icon name="list" size={14} />Explorer</a>{:else}
         <a class="btn sm" href={`/?team=${id}`} title="Control Tower filtered to this stream"><Icon name="dashboard" size={14} />Stream dashboard</a>
-        <a class="btn sm" href={ex('open=true')}><Icon name="list" size={14} />Open in Explorer</a>
+        <a class="btn sm" href={ex('open=true')}><Icon name="list" size={14} />Open in Explorer</a>{/if}
         {#if can('admin.users')}<a class="btn sm" href="/admin?tab=teams"><Icon name="settings" size={14} />Manage</a>{/if}
       </div>
     </div>
 
-    <section class="kpis">
+    {#if risksOn()}<section class="kpis">
       <Kpi label="Open" value={k?.open} loading={!k} tone="accent" href={ex('open=true')} />
       <Kpi label="Overdue" value={k?.overdue} loading={!k} tone="danger" href={ex('overdue=true')}
         hint={k && k.open ? `${Math.round((k.overdue / k.open) * 100)}% of open` : ''} />
@@ -102,10 +105,10 @@
       {/each}
       <Kpi label="Score ≥ 15" value={k?.high_inherent} loading={!k} tone="danger" href={ex('open=true&score_min=15')} />
       <Kpi label="Closed · 30d" value={k?.closed_30d} loading={!k} tone="ok" href={ex('closed_within=30')} />
-    </section>
+    </section>{/if}
 
     <div class="layout">
-      <section class="card">
+      {#if risksOn()}<section class="card">
         <div class="card-head"><h3>Workload</h3><span class="muted small">open risks owned · this team / everywhere</span></div>
         {#if !t.members.length}
           <div class="none">No people yet.</div>
@@ -178,10 +181,10 @@
           {/each}
           {#if queue.total > queue.items.length}<a class="more" href={ex('open=true&unassigned=true')}>All {queue.total} in Explorer →</a>{/if}
         {/if}
-      </section>
+      </section>{/if}
 
       <section class="card">
-        <div class="card-head"><h3>People</h3><span class="muted small">{t.members.length}</span></div>
+        <div class="card-head"><h3>People</h3>{#if wl?.can_manage}<button class="btn sm" onclick={() => giveAccess({ kind: 'stream', places: [{ id, name: t.name, color: t.color }], ondone: load, roles: ['risk_team', 'member', ...(wl?.can_set_risk_lead ? ['risk_lead'] : []), ...(wl?.can_set_stream_lead ? ['stream_lead'] : [])] })}><Icon name="user" size={13} />Give access</button>{/if}</div>
         <div class="card-body">
           <StreamMembers streamId={id} streamName={t.name} members={t.members as TeamMember[]} canManage={wl?.can_manage}
             canSetRiskLead={wl?.can_set_risk_lead} canSetStreamLead={wl?.can_set_stream_lead} onchange={load} />
@@ -189,7 +192,7 @@
       </section>
 
       <section class="card">
-        <div class="card-head"><h3>Applications</h3><a class="small" href={`/applications?stream=${id}`}>All →</a></div>
+        <div class="card-head"><h3>{risksOn() ? 'Applications' : 'SWCIs'}</h3>{#if risksOn()}<a class="small" href={`/applications?stream=${id}`}>All →</a>{/if}</div>
         {#each wl?.applications ?? [] as a (a.id)}
           <a class="qrow link" href="/applications/{a.id}"><b class="mono key">{a.swci}</b><span class="main"><span class="tt">{a.name}</span></span></a>
         {:else}
@@ -198,7 +201,7 @@
         {/each}
       </section>
 
-      <section class="card span">
+      {#if risksOn()}<section class="card span">
         <div class="card-head"><h3>Upcoming deadlines</h3><a class="small" href={ex('open=true&sort=due_date')}>Explorer →</a></div>
         {#each sum?.upcoming ?? [] as u (u.id)}
           <a class="qrow link" href="/risks/{u.id}">
@@ -208,7 +211,7 @@
             <Badge kind="severity" code={u.severity_code} />
           </a>
         {:else}<div class="none">{sum ? 'No open items with a due date.' : ''}</div>{/each}
-      </section>
+      </section>{/if}
     </div>
   {/if}
 </div>

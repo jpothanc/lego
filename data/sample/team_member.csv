@@ -1,0 +1,7 @@
+﻿team_id,user_id,role,added_at,added_by
+4,b.lee,risk_lead,2026-11-30 19:45:31,dev.admin
+4,j.park,member,2026-12-01 11:02:09.043000,system:0028
+4,m.chen,member,2026-12-01 11:02:09.043000,system:0028
+5,k.ito,member,2026-12-01 11:02:13,dev.admin
+5,l.meyer,member,2026-12-01 11:02:13,dev.admin
+5,p.costa,risk_lead,2026-12-01 11:02:13,dev.admin

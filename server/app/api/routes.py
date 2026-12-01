@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import csv
 import io
+from datetime import date
 
+from fastapi.responses import JSONResponse
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
 
@@ -12,6 +14,7 @@ from app.api.deps import Services, principal, services
 from app.core.context import utcnow
 from app.core.errors import ValidationFailed, field_error
 from app.security.principal import Principal
+from app.services import streams
 from app.services.risk_query import parse_filters
 
 router = APIRouter(prefix="/api/v1")
@@ -27,14 +30,27 @@ def _filters(request: Request):
 # ── session ───────────────────────────────────────────────────────────────
 
 @router.get("/me", tags=["session"])
-def me(p: Principal = Depends(principal)):
-    return {"user_id": p.user_id, "display_name": p.display_name, "roles": list(p.roles),
+def me(svc: Services = Depends(services), p: Principal = Depends(principal)):
+    with svc.db.read() as conn:
+        mine = [] if p.is_swci_lead else streams.choices(conn, p)
+    return {"streams": mine, "stream": p.stream if any(x["id"] == p.stream for x in mine) else None,
+            "sees_all_streams": p.can("risk.read_all") or p.can("admin.meta"),
+            "view_as": svc.users.view_as(), "features": svc.settings.features.model_dump(), **svc.prio.roles(p), "can_rank": svc.scores.can_rank(p), "mail": svc.mailer.flags(),
+            "user_id": p.user_id, "display_name": p.display_name, "roles": list(p.roles),
             "role": p.roles[0] if p.roles else None, "permissions": sorted(p.permissions)}
 
 
 @router.get("/meta", tags=["metadata"], summary="All lookups + custom field definitions (drives the UI)")
 def meta(svc: Services = Depends(services), p: Principal = Depends(principal)):
     lk = svc.meta.lookups().to_api()
+    if p.restricted:     # the UI needs the shape, not the contents
+        return {**{k: {} if isinstance(v, dict) else [] for k, v in lk.items()}, "roles": [], "permissions": [],
+                "policy": svc.settings.policy.model_dump()}
+    if not streams.everything(p):
+        with svc.db.read() as conn:
+            own = streams.ids(conn, p)
+        lk["teams"] = [t for t in lk["teams"] if t["id"] in own]
+        lk["initiatives"] = [i for i in lk["initiatives"] if i["stream_id"] is None or i["stream_id"] in own]
     lk["roles"] = sorted(svc.settings.roles.keys())
     lk["permissions"] = sorted({perm for perms in svc.settings.roles.values() for perm in perms})
     lk["policy"] = svc.settings.policy.model_dump()
@@ -247,9 +263,10 @@ async def add_evidence_file(risk_id: int, file: UploadFile = File(...), label: s
             summary="Download an uploaded evidence file")
 def download_evidence(risk_id: int, evidence_id: int, svc: Services = Depends(services),
                       p: Principal = Depends(principal)):
-    from fastapi.responses import FileResponse
-    path, name, ctype = svc.evidence.file_path(p, risk_id, evidence_id)
-    return FileResponse(path, filename=name, media_type=ctype or "application/octet-stream")
+    from urllib.parse import quote
+    data, name, ctype = svc.evidence.file(p, risk_id, evidence_id)
+    return Response(data, media_type=ctype or "application/octet-stream",
+                    headers={"Content-Disposition": "attachment; filename*=utf-8''" + quote(name), "X-Content-Type-Options": "nosniff"})
 
 
 @router.delete("/risks/{risk_id}/evidence/{evidence_id}", tags=["risks"], status_code=204,
@@ -386,18 +403,31 @@ def delete_tag(tag_id: int, svc: Services = Depends(services), p: Principal = De
 
 
 @router.get("/initiatives", tags=["initiatives"], summary="List focused initiatives")
-def list_initiatives(include_inactive: bool = False, svc: Services = Depends(services), p: Principal = Depends(principal)):
-    return {"items": svc.initiatives.list(p, include_inactive=include_inactive)}
+def list_initiatives(include_inactive: bool = False, archived: bool = False,
+                     svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return {"items": svc.initiatives.list(p, include_inactive=include_inactive, archived=archived)}
 
 
 @router.get("/initiatives/board", tags=["initiatives"], summary="Board: each initiative as a card with its open risks")
-def initiatives_board(svc: Services = Depends(services), p: Principal = Depends(principal)):
-    return svc.initiatives.board(p)
+def initiatives_board(request: Request, archived: bool = False, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.fast.send(request, p, lambda: svc.initiatives.board(p, archived=archived))
 
 
 @router.post("/initiatives", tags=["initiatives"], status_code=201)
 def create_initiative(body: s.InitiativeIn, svc: Services = Depends(services), p: Principal = Depends(principal)):
     return svc.initiatives.create(p, body.data())
+
+
+@router.put("/initiatives/order", tags=["initiatives"], summary="Rearrange the initiative board (risk leads)")
+def reorder_initiatives(body: s.ReorderIn, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.initiatives.reorder(p, body.ids or [])
+
+
+@router.post("/initiatives/{iid}/clone", tags=["initiatives"], status_code=201,
+             summary="Clone settings and columns; with_data also copies the rows, not started")
+def clone_initiative(iid: int, body: s.InitiativeIn | None = None, svc: Services = Depends(services),
+                     p: Principal = Depends(principal)):
+    return svc.initiatives.clone(p, iid, body.data() if body else {})
 
 
 @router.get("/initiatives/{iid}", tags=["initiatives"])
@@ -416,9 +446,52 @@ def update_initiative(iid: int, body: s.InitiativeIn, svc: Services = Depends(se
     return svc.initiatives.update(p, iid, body.data())
 
 
-@router.delete("/initiatives/{iid}", tags=["initiatives"], status_code=204)
-def delete_initiative(iid: int, svc: Services = Depends(services), p: Principal = Depends(principal)):
-    svc.initiatives.delete(p, iid)
+@router.post("/initiatives/email/draft", tags=["initiatives"], summary="The email that assigning it would send")
+def draft_initiative_email(body: s.InitiativeIn, id: int | None = None, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.mailer.draft_initiative(p, dict(body.data(), id=id))
+
+
+@router.post("/initiatives/{iid}/email/preview", tags=["initiatives"])
+def preview_initiative_email(iid: int, body: s.WorkEmail, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.mailer.initiative(p, iid, body.data(), send=False)
+
+
+@router.post("/initiatives/{iid}/email/send", tags=["initiatives"])
+def send_initiative_email(iid: int, body: s.WorkEmail, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.mailer.initiative(p, iid, body.data(), send=True)
+
+
+@router.post("/initiatives/{iid}/complete", tags=["initiatives"], summary="Mark complete when every row and SWCI task is done")
+def complete_initiative(iid: int, body: s.InitiativeIn | None = None, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.initiatives.complete(p, iid, body.data() if body else {})
+
+
+@router.post("/initiatives/{iid}/reopen", tags=["initiatives"], summary="Reopen a completed initiative (leads/admins)")
+def reopen_initiative(iid: int, body: s.InitiativeIn | None = None, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.initiatives.reopen(p, iid, body.data() if body else {})
+
+
+@router.get("/risk-members", tags=["initiatives"], summary="Active Risk team people for assignee pickers")
+def list_risk_members(stream_id: int | None = None, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return {"items": svc.users.risk_members(p, stream_id)}
+
+
+@router.delete("/initiatives/{iid}", tags=["initiatives"],
+               summary="Archive an initiative (soft delete — restore or purge later)")
+def archive_initiative(iid: int, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.initiatives.archive(p, iid)
+
+
+@router.post("/initiatives/{iid}/restore", tags=["initiatives"],
+             summary="Restore an archived initiative to the board")
+def restore_initiative(iid: int, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.initiatives.restore(p, iid)
+
+
+@router.delete("/initiatives/{iid}/purge", tags=["initiatives"], status_code=204,
+               summary="Permanently delete an archived initiative")
+def purge_initiative(iid: int, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    svc.initiatives.purge(p, iid)
     return Response(status_code=204)
 
 
@@ -639,6 +712,18 @@ def remove_email_group_member(group_id: int, member_id: int, svc: Services = Dep
     return Response(status_code=204)
 
 
+# ── settings ──────────────────────────────────────────────────────────────
+
+@router.get("/admin/settings", tags=["settings"], summary="Everything an admin can set, and what the server has fixed")
+def get_app_settings(svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.config.get(p)
+
+
+@router.patch("/admin/settings", tags=["settings"], summary="Change settings; only the ones given")
+def patch_app_settings(body: s.SettingsIn, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.config.update(p, body.values, body.version)
+
+
 # ── notifications (reminders / escalations) ───────────────────────────────
 
 @router.get("/admin/notifications/settings", tags=["notifications"])
@@ -649,6 +734,32 @@ def get_notify_settings(svc: Services = Depends(services), p: Principal = Depend
 @router.patch("/admin/notifications/settings", tags=["notifications"])
 def patch_notify_settings(body: s.NotifySettingsIn, svc: Services = Depends(services), p: Principal = Depends(principal)):
     return svc.notify.update_settings(p, body.data())
+
+
+@router.get("/admin/mail/sample/{kind}", tags=["notifications"], summary="How an automatic email looks")
+def mail_sample(kind: str, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.mailer.sample(p, kind)
+
+
+@router.post("/admin/mail/test", tags=["notifications"], summary="Send a test email to one address")
+def mail_test(body: s.MailTest, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.mailer.test(p, body.to)
+
+
+@router.get("/admin/mail/log", tags=["notifications"], summary="The latest emails: waiting, sent or failed")
+def mail_log(days: int | None = Query(None, ge=1, le=3660), kind: str | None = None, status: str | None = None, q: str | None = Query(None, max_length=200),
+             since: date | None = None, until: date | None = None, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.mailer.log(p, days, kind, status, q, since, until)
+
+
+@router.get("/admin/mail/log/{mid}", tags=["notifications"], summary="One email as it was sent, and its audit history")
+def mail_one(mid: int, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.mailer.sent_mail(p, mid)
+
+
+@router.post("/admin/mail/log/{mid}/retry", tags=["notifications"])
+def mail_retry(mid: int, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.mailer.retry(p, mid)
 
 
 @router.get("/admin/notifications/rules", tags=["notifications"])
@@ -782,6 +893,21 @@ def add_team_member(tid: int, body: s.TeamMemberIn, svc: Services = Depends(serv
     return svc.teams.add_member(p, tid, body.user_id, body.role, body.display_name, body.email)
 
 
+@router.post("/access", tags=["teams"], summary="Give several people access to several streams or SWCIs")
+def give_access(body: s.AccessBulkIn, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.access.bulk(p, body.data())
+
+
+@router.post("/streams/{tid}/access", tags=["teams"], summary="Give somebody access to a stream, adding them to Lego if they are new")
+def give_stream_access(tid: int, body: s.AccessIn, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.access.stream(p, tid, body.data())
+
+
+@router.post("/work/swcis/{app_id}/access", tags=["work"], summary="Give somebody access to a SWCI, adding them to Lego if they are new")
+def give_swci_access(app_id: int, body: s.AccessIn, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.access.swci(p, app_id, body.data())
+
+
 @router.delete("/admin/teams/{tid}/members/{user_id}", tags=["teams"])
 @router.delete("/streams/{tid}/members/{user_id}", tags=["teams"], summary="Remove a stream member (same rules as adding)")
 def remove_team_member(tid: int, user_id: str, svc: Services = Depends(services), p: Principal = Depends(principal)):
@@ -877,3 +1003,264 @@ def teams_overview(svc: Services = Depends(services), p: Principal = Depends(pri
 @router.get("/teams/{tid}/workload", tags=["teams"], summary="Team members' load and the unassigned queue size")
 def team_workload(tid: int, svc: Services = Depends(services), p: Principal = Depends(principal)):
     return svc.teams.workload(p, tid)
+
+
+# ── initiative data: schemas, templates, rows ─────────────────────────────
+
+@router.get("/schema-templates", tags=["initiative data"])
+def list_templates(svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.idata.templates(p)
+
+
+@router.post("/schema-templates", tags=["initiative data"], status_code=201,
+             summary="Create a template: from columns, a clone of another template, or an initiative's schema")
+def create_template(body: s.TemplateIn, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.idata.create_template(p, body.data())
+
+
+@router.patch("/schema-templates/{tid}", tags=["initiative data"])
+def update_template(tid: int, body: s.TemplateIn, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.idata.update_template(p, tid, body.data())
+
+
+@router.delete("/schema-templates/{tid}", tags=["initiative data"], status_code=204)
+def delete_template(tid: int, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    svc.idata.delete_template(p, tid)
+    return Response(status_code=204)
+
+
+@router.get("/initiatives/{iid}/schema", tags=["initiative data"])
+def get_schema(iid: int, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.idata.schema(p, iid)
+
+
+@router.put("/initiatives/{iid}/schema", tags=["initiative data"],
+            summary="Set the columns. Dropped columns are hidden (data kept); unsafe type changes are refused")
+def put_schema(iid: int, body: s.SchemaIn, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.idata.save_schema(p, iid, body.data())
+
+
+@router.get("/initiatives/{iid}/items", tags=["initiative data"])
+def list_items(request: Request, iid: int, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.fast.send(request, p, lambda: svc.idata.items(p, iid))
+
+
+@router.post("/initiatives/{iid}/items", tags=["initiative data"], status_code=201)
+def create_item(iid: int, body: s.ItemIn, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.idata.create_item(p, iid, body.data())
+
+
+@router.patch("/initiatives/{iid}/items/{item_id}", tags=["initiative data"])
+def update_item(iid: int, item_id: int, body: s.ItemIn, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.idata.update_item(p, iid, item_id, body.data())
+
+
+@router.get("/initiatives/{iid}/items/{item_id}/history", tags=["initiative data"],
+            summary="Audit history for one initiative row")
+def item_history(iid: int, item_id: int, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return {"items": svc.idata.history(p, iid, item_id)}
+
+
+@router.post("/initiatives/{iid}/items/bulk", tags=["initiative data"], summary="Set status/owner/due date on, or delete, many rows")
+def bulk_items(iid: int, body: s.ItemsBulk, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.idata.bulk(p, iid, body.data())
+
+
+@router.get("/initiatives/{iid}/clear", tags=["initiative data"], summary="What clearing the data would delete")
+def clear_info(iid: int, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.idata.clear_info(p, iid)
+
+
+@router.post("/initiatives/{iid}/clear", tags=["initiative data"], summary="Delete all (or all finished) rows; columns and settings stay")
+def clear_data(iid: int, body: s.ClearData, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.idata.clear(p, iid, body.model_dump())
+
+
+@router.post("/initiatives/{iid}/items/paste", tags=["initiative data"], summary="Read pasted cells; suggests mapping and columns")
+def paste_items(iid: int, body: s.PasteIn, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.idata.read_paste(p, iid, body.text, body.has_header)
+
+
+@router.post("/initiatives/{iid}/items/upload", tags=["initiative data"], summary="Read an Excel/CSV file; same result as paste")
+async def upload_items(iid: int, file: UploadFile = File(...), has_header: bool = Form(True),
+                       svc: Services = Depends(services), p: Principal = Depends(principal)):
+    from starlette.concurrency import run_in_threadpool
+    data = await file.read()
+    return await run_in_threadpool(svc.idata.read_file, p, iid, file.filename or "", data, has_header)
+
+
+@router.post("/initiatives/{iid}/items/preview", tags=["initiative data"], summary="Dry run: what each row would do")
+def preview_items(iid: int, body: s.ItemsImport, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.idata.import_rows(p, iid, body.model_dump(), commit=False)
+
+
+@router.post("/initiatives/{iid}/items/import", tags=["initiative data"], summary="Import the valid rows in one transaction")
+def import_items(iid: int, body: s.ItemsImport, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.idata.import_rows(p, iid, body.model_dump(), commit=True)
+
+
+# ── prioritised work per application (SWCI) ───────────────────────────────
+
+@router.get("/work/contacts", tags=["work"], summary="SWCI leads, crew and email group of every application")
+def work_contacts(request: Request, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.fast.send(request, p, lambda: svc.prio.contacts(p))
+
+
+@router.put("/work/contacts", tags=["work"], summary="Set leads / crew / email group on one or many applications")
+def set_work_contacts(body: s.ContactsIn, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.prio.set_contacts(p, body.data())
+
+
+@router.get("/work/mine", tags=["work"], summary="My work: what the risk team prioritised for the SWCIs I lead or cover")
+def my_swci_work(request: Request, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.fast.send(request, p, lambda: svc.prio.mine(p))
+
+
+@router.post("/work/alert", tags=["work"], summary="Tell SWCI leads in Lego about their open items and dates")
+def alert_work(body: s.WorkAlert, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.prio.alert(p, body.data())
+
+
+@router.post("/work/swcis", tags=["work"], status_code=201, summary="Register a SWCI with its lead and delegates")
+def create_swci(body: s.SwciIn, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.prio.save_swci(p, None, body.data())
+
+
+@router.patch("/work/swcis/{app_id}", tags=["work"])
+def update_swci(app_id: int, body: s.SwciIn, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.prio.save_swci(p, app_id, body.data())
+
+
+@router.delete("/work/swcis/{app_id}", tags=["work"], status_code=204, summary="Delete a SWCI nothing refers to")
+def delete_swci(app_id: int, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    svc.prio.delete_swci(p, app_id)
+    return Response(status_code=204)
+
+
+@router.post("/work/swcis/paste", tags=["work"], summary="Add or update many SWCIs from pasted cells (preview unless commit)")
+def paste_swcis(body: s.SwciPaste, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.prio.paste_swcis(p, body.data())
+
+
+@router.get("/scores", tags=["scores"], summary="Scorecard of a period: every SWCI the caller may compare")
+def scores_ranking(request: Request, period: str | None = None, initiative: int | None = None,
+                   svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.fast.send(request, p, lambda: svc.scores.ranking(p, period, initiative))
+
+
+@router.get("/scores/mine", tags=["scores"], summary="Scores of the SWCIs I lead or cover")
+def scores_mine(svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.scores.mine(p)
+
+
+@router.get("/scores/{app_id}", tags=["scores"], summary="One SWCI: score, parts, trend, and what cost points")
+def scores_detail(app_id: int, period: str | None = None, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.scores.detail(p, app_id, period)
+
+
+@router.post("/scores/{app_id}/notes", tags=["scores"], status_code=201, summary="Comment on, or dispute, a period's score")
+def scores_note(app_id: int, body: s.ScoreNote, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.scores.note(p, app_id, body.data())
+
+
+@router.get("/explorer", tags=["work"], summary="Every initiative row the caller may see, with its one status")
+def explorer_rows(request: Request, packed: bool = False, part: str = Query("", pattern="^(todo|open|done)?$"),
+                   svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.fast.send(request, p, lambda: svc.explorer.packed(p, part) if packed else svc.explorer.rows(p, part=part))
+
+
+@router.get("/tower", tags=["work"], summary="Control Tower: rows per status, by SWCI and initiative")
+def tower(request: Request, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.fast.send(request, p, lambda: svc.explorer.tower(p))
+
+
+@router.get("/work/overview", tags=["work"], summary="Applications with how much is open, blocked, overdue, awaiting sign-off")
+def work_overview(request: Request, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.fast.send(request, p, lambda: svc.prio.overview(p))
+
+
+@router.get("/work/items", tags=["work"], summary="Prioritised work the caller may see")
+def work_items(request: Request, only: str = Query("", pattern="^(attention)?$"), person: str = Query("", max_length=128), done: bool = True,
+               svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.fast.send(request, p, lambda: svc.prio.items(p, only=only, person=person, done=done))
+
+
+@router.get("/team", tags=["work"], summary="What the people of the streams I run are working on (leads, admins)")
+def team_view(request: Request, days: int = Query(7, ge=1, le=90), svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.fast.send(request, p, lambda: svc.team_view.overview(p, days))
+
+
+@router.get("/team/people/{user_id}", tags=["work"], summary="What one of them did lately")
+def team_person(user_id: str, days: int = Query(7, ge=1, le=90), svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.team_view.person(p, user_id, days)
+
+
+@router.get("/work/items/{pid}", tags=["work"])
+def work_item(pid: int, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.prio.detail(p, pid)
+
+
+@router.patch("/work/items/{pid}", tags=["work"], summary="Change the date or note (leads)")
+def change_work(pid: int, body: s.WorkChange, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.prio.change(p, pid, body.data())
+
+
+@router.post("/work/items/{pid}/report", tags=["work"], summary="Report progress (SWCI leads)")
+def report_work(pid: int, body: s.WorkReport, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.prio.report(p, pid, body.data())
+
+
+@router.post("/work/items/{pid}/ack", tags=["work"], summary="Accept a new priority, or send it back (SWCI leads)")
+def ack_work(pid: int, body: s.WorkAck, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.prio.acknowledge(p, pid, body.data())
+
+
+@router.post("/work/items/{pid}/sign-off", tags=["work"], summary="Accept, or send back (risk leads)")
+def sign_off_work(pid: int, body: s.WorkSignOff, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.prio.sign_off(p, pid, body.data())
+
+
+@router.post("/work/items/{pid}/external", tags=["work"], summary="Record external system open/closed (Risk team)")
+def external_work(pid: int, body: s.WorkExternal, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.prio.external_check(p, pid, body.data())
+
+
+@router.post("/work/items/{pid}/complete", tags=["work"], summary="Mark complete after external closed (Risk team)")
+def complete_work(pid: int, body: s.WorkComplete, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.prio.complete_item(p, pid, body.data())
+
+
+@router.post("/work/items/{pid}/withdraw", tags=["work"], status_code=204)
+def withdraw_work(pid: int, body: s.WorkWithdraw, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    svc.prio.withdraw(p, pid, body.data())
+    return Response(status_code=204)
+
+
+@router.get("/work/applications/{app_id}", tags=["work"], summary="One application: its priorities and what could be prioritised")
+def work_app(app_id: int, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.prio.app_view(p, app_id)
+
+
+@router.post("/work/applications/{app_id}/prioritise", tags=["work"], status_code=201)
+def prioritise(app_id: int, body: s.PrioritiseIn, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.prio.prioritise(p, app_id, body.model_dump(mode="json"))
+
+
+@router.put("/work/applications/{app_id}/order", tags=["work"])
+def order_work(app_id: int, body: s.WorkOrder, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.prio.reorder(p, app_id, body.ids)
+
+
+@router.post("/work/applications/{app_id}/email/draft", tags=["work"], summary="The email that prioritising these would send")
+def draft_work_email(app_id: int, body: s.PrioritiseIn, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.prio.draft_mail(p, app_id, body.model_dump(mode="json"))
+
+
+@router.post("/work/applications/{app_id}/email/preview", tags=["work"])
+def preview_work_email(app_id: int, body: s.WorkEmail, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.prio.email(p, app_id, body.data(), send=False)
+
+
+@router.post("/work/applications/{app_id}/email/send", tags=["work"])
+def send_work_email(app_id: int, body: s.WorkEmail, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.prio.email(p, app_id, body.data(), send=True)

@@ -112,6 +112,29 @@ DEFAULT_TEMPLATES = [
 ]
 
 
+def _work(key: str, name: str, description: str, order: int, rule: dict, intro: str) -> dict:
+    return {"template_key": key, "name": name, "description": description, "sort_order": order,
+            "definition": {"kind": "work", "rule": rule, "subject": "Lego · %s ({count})" % name, "intro": intro}}
+
+
+# Reports on initiative rows and their work (services/explorer.py).
+DEFAULT_TEMPLATES += [
+    _work("work_by_swci", "Status by SWCI", "One line per SWCI: lead, how many items are in each status, next due.", 1,
+          {"by_swci": True}, "Where every SWCI stands."),
+    _work("work_overdue", "Overdue work", "Past the date and not reported finished.", 2, {"overdue": True}, "These items are past their date."),
+    _work("work_due_14", "Due in the next 2 weeks", "Prioritised or scheduled, not finished.", 3,
+          {"due_within": 14, "stages": ["unprioritised", "not_started", "in_progress", "blocked"]}, "Items due in the next two weeks."),
+    _work("work_blocked", "Blocked work", "What is blocked, and why.", 4, {"stages": ["blocked"]}, "These items are blocked."),
+    _work("work_signoff", "Waiting for sign-off", "Reported by the SWCI lead, waiting for the risk team.", 5,
+          {"stages": ["signoff"]}, "These items are waiting for the risk team to sign off."),
+    _work("work_verify", "Verify externally", "Accepted by the risk team; confirm the external system then mark complete.", 6,
+          {"stages": ["verify"]}, "These items need an external check before they can be marked complete."),
+    _work("work_unprioritised", "Not prioritised yet", "Rows nobody has been asked to work on.", 7,
+          {"stages": ["unprioritised"]}, "These items have not been prioritised."),
+    _work("work_done", "Finished", "Marked complete after external closed, or agreed not needed.", 8, {"stages": ["done"]}, "Finished items."),
+]
+
+
 def install_report_templates(conn: Connection, actor: str = "system") -> None:
     now = utcnow()
     existing = {r[0] for r in conn.execute(select(report_template.c.template_key))}

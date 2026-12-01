@@ -48,6 +48,7 @@
         class="btn"
         class:primary={req.tone !== 'danger'}
         class:danger={req.tone === 'danger'}
+        class:solid={req.tone === 'danger'}
         disabled={!canConfirm}
         onclick={ok}
       >{req.confirmLabel || 'Confirm'}</button>
@@ -56,10 +57,10 @@
 {/if}
 
 <style>
-  .body { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; align-items: start; padding-top: 4px; }
+  .body { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 16px; align-items: start; padding-top: 4px; }
   .icon {
-    width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center;
-    background: var(--accent-soft); color: var(--accent); border: 1px solid var(--border-1);
+    width: 52px; height: 52px; border-radius: 17px; display: grid; place-items: center;
+    background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 22%, transparent);
   }
   .warn .icon { background: var(--warning-soft); color: var(--warning); }
   .danger .icon { background: color-mix(in srgb, var(--error) 14%, var(--bg-1)); color: var(--error); }

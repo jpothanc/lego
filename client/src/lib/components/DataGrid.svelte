@@ -358,8 +358,9 @@
 
   // ── row checkboxes ───────────────────────────────────────────────────
   const viewKeys = $derived(view.map(rowKey));
-  const allChecked = $derived(viewKeys.length > 0 && viewKeys.every((k) => selected.includes(k)));
+  const allChecked = $derived(viewKeys.length > 0 && viewKeys.every((k) => chosen.has(k)));
   function toggleAll() { selected = allChecked ? selected.filter((k) => !viewKeys.includes(k)) : [...new Set([...selected, ...viewKeys])]; }
+  const chosen = $derived(new Set(selected));     // looked up for every row drawn
   function toggleRow(r: T) { const k = rowKey(r); selected = selected.includes(k) ? selected.filter((x) => x !== k) : [...selected, k]; }
 
   export function focusGrid() { scroller?.focus({ preventScroll: true }); }
@@ -373,7 +374,7 @@
   });
 </script>
 
-<div class="dg" class:full style="--h:{full ? 'calc(100vh - 58px)' : height}">
+<div class="dg" class:full style="--h:{full ? 'calc(100vh - 58px)' : mode === 'client' && !loading ? `min(${height}, ${Math.max(240, view.length * 34 + 96)}px)` : height}">
   {#if showToolbar}
     <div class="tb">
       {#if full && title}<b class="ttl">{title}</b>{/if}
@@ -385,16 +386,15 @@
           <input bind:value={quick} placeholder="Search grid…" aria-label="Search grid" />
           {#if quick}<button class="x" onclick={() => (quick = '')} aria-label="Clear search">×</button>{/if}
         </div>
-        <button class="btn sm" class:on={showFilters || activeFilters > 0} onclick={() => (showFilters = !showFilters)}
-          title="Per-column filters (text, >10, <2027-01-01, !exclude)">
-          Filters{#if activeFilters}<b class="n">{activeFilters}</b>{/if}</button>
+        <button class="ib" class:on={showFilters || activeFilters > 0} onclick={() => (showFilters = !showFilters)} aria-pressed={showFilters}
+          title="Filter by column (text, >10, <2027-01-01, !exclude)" aria-label="Filter by column"><Icon name="filter" size={15} />{#if activeFilters}<b>{activeFilters}</b>{/if}</button>
         {#if activeFilters}<button class="btn ghost sm" onclick={() => (filters = {})}>Clear</button>{/if}
       {/if}
-      <button class="btn sm" onclick={copyAll} title="Copy all rows to the clipboard (paste into Excel)">Copy</button>
-      <button class="btn sm" onclick={exportCsv} title="Download the rows shown as CSV">CSV</button>
+      <button class="ib" onclick={copyAll} title="Copy all rows (paste into Excel)" aria-label="Copy all rows"><Icon name="copy" size={15} /></button>
+      <button class="ib" onclick={exportCsv} title="Download the rows shown as CSV" aria-label="Download CSV"><Icon name="download" size={15} /></button>
       {#if fullscreen}
-        <button class="btn sm" class:on={full} onclick={() => (full = !full)} title={full ? 'Exit full screen (Esc)' : 'Full screen'}
-          aria-label={full ? 'Exit full screen' : 'Full screen'}><Icon name={full ? 'minimize' : 'maximize'} size={14} />{#if full}Exit{/if}</button>
+        <button class="ib" class:on={full} onclick={() => (full = !full)} title={full ? 'Exit full screen (Esc)' : 'Full screen'}
+          aria-label={full ? 'Exit full screen' : 'Full screen'}><Icon name={full ? 'minimize' : 'maximize'} size={15} /></button>
       {/if}
       <span class="cnt">
         {#if selCount > 1}<b>{selCount}</b> cells · {/if}
@@ -444,9 +444,9 @@
             <tr class="grp"><td colspan={columns.length + (selectable ? 1 : 0)}><b>{it.key}</b> <span>{it.count}</span></td></tr>
           {:else}
             {@const r = it.i}
-            <tr class={rowClass?.(it.row) ?? ''} class:checked={selectable && selected.includes(rowKey(it.row))}>
+            <tr class={rowClass?.(it.row) ?? ''} class:checked={selectable && chosen.has(rowKey(it.row))}>
               {#if selectable}
-                <td class="cb"><input type="checkbox" checked={selected.includes(rowKey(it.row))} onchange={() => toggleRow(it.row)}
+                <td class="cb"><input type="checkbox" checked={chosen.has(rowKey(it.row))} onchange={() => toggleRow(it.row)}
                   aria-label="Select row" /></td>
               {/if}
               {#each columns as c, ci (c.key)}
@@ -485,7 +485,7 @@
 
 <style>
   .dg { display: flex; flex-direction: column; min-width: 0; }
-  .dg.full { position: fixed; inset: 0; z-index: 35; background: var(--bg-1); border-top: 3px solid var(--accent-strong); animation: grow 0.14s ease-out; }
+  .dg.full { position: fixed; inset: 0; z-index: 35; background: var(--bg-1); animation: grow 0.14s ease-out; }
   .dg.full .sc { min-height: 0; flex: 1; }
   @keyframes grow { from { opacity: 0; transform: scale(0.985); } }
   .ttl { font-size: var(--text-lg); margin-right: 8px; }

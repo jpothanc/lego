@@ -4,7 +4,8 @@
   import DataGrid from '$lib/components/DataGrid.svelte';
   import Icon from '$lib/components/Icon.svelte';
   import Modal from '$lib/components/Modal.svelte';
-  import Select from '$lib/components/Select.svelte';
+  import ScheduleForm, { type ScheduleDraft } from '$lib/components/ScheduleForm.svelte';
+  import { cadenceLabel, hhmm, nextRuns, runDay, whenText } from '$lib/schedule';
   import type { GridColumn } from '$lib/grid';
   import { can } from '$lib/session.svelte';
   import { askConfirm } from '$lib/confirm.svelte';
@@ -48,50 +49,6 @@
   }
 
   const isAdmin = $derived(can('admin.meta'));
-  const WEEKDAYS = [
-    { value: 0, short: 'Mon', label: 'Monday' }, { value: 1, short: 'Tue', label: 'Tuesday' },
-    { value: 2, short: 'Wed', label: 'Wednesday' }, { value: 3, short: 'Thu', label: 'Thursday' },
-    { value: 4, short: 'Fri', label: 'Friday' }, { value: 5, short: 'Sat', label: 'Saturday' },
-    { value: 6, short: 'Sun', label: 'Sunday' },
-  ];
-  const HOURS = Array.from({ length: 24 }, (_, i) => ({
-    value: String(i),
-    label: `${String(i).padStart(2, '0')}:00`,
-  }));
-
-  function cadenceLabel(c: string): string {
-    if (c === 'weekly') return 'Weekly';
-    if (c === 'monthly') return 'Monthly';
-    return 'Daily';
-  }
-
-  function dayOrdinal(n: number): string {
-    const v = Math.abs(n) % 100;
-    const suf = v >= 11 && v <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[v % 10] || 'th';
-    return `${n}${suf}`;
-  }
-
-  function scheduleWhen(s: { cadence: string; weekday: number | null; hour_local: number }): string {
-    const time = `${String(s.hour_local).padStart(2, '0')}:00`;
-    if (s.cadence === 'weekly') {
-      const day = WEEKDAYS.find((d) => d.value === s.weekday)?.label ?? '—';
-      return `${day} · ${time}`;
-    }
-    if (s.cadence === 'monthly') {
-      const d = s.weekday ?? 1;
-      return `${dayOrdinal(d)} · ${time}`;
-    }
-    return `Every day · ${time}`;
-  }
-
-  function scheduleSummary(f: NonNullable<typeof schedForm>): string {
-    const tmpl = (templates || []).find((t) => t.id === f.template_id)?.name ?? 'report';
-    const when = scheduleWhen(f);
-    const n = f.email_groups.length;
-    const to = n ? `${n} group${n === 1 ? '' : 's'}` : 'no groups';
-    return `${cadenceLabel(f.cadence)} · ${when} · ${tmpl} → ${to}`;
-  }
-
   let templates = $state<Template[] | null>(null);
   let groups = $state<EmailGroup[]>([]);
   let schedules = $state<Schedule[]>([]);
@@ -104,17 +61,13 @@
   let busy = $state(false);
   let sendResult = $state<string | null>(null);
 
-  let schedForm = $state<null | {
-    id?: number; version?: number; template_id: number; name: string;
-    cadence: string; weekday: number | null; hour_local: number;
-    email_groups: string[]; enabled: boolean;
-  }>(null);
-  let errs = $state<Record<string, string>>({});
+  let schedForm = $state<ScheduleDraft | null>(null);
 
   async function load() {
     try {
       const t = await api.get<{ items: Template[] }>('/api/v1/reports/templates');
       templates = t.items; error = null;
+      if (!selected && templates.length) openTemplate(templates[0]);
       if (isAdmin) {
         const [g, s, r] = await Promise.all([
           api.get<{ items: EmailGroup[] }>('/api/v1/admin/email-groups'),
@@ -177,48 +130,14 @@
   }
 
   function startSchedule(fromTemplate?: Template) {
-    errs = {};
-    const t = fromTemplate || selected;
-    schedForm = {
-      template_id: t?.id ?? templates?.[0]?.id ?? 0,
-      name: t ? `${t.name} (scheduled)` : '',
-      cadence: 'weekly', weekday: 0, hour_local: 8,
-      email_groups: [...pickGroups], enabled: true,
-    };
+    schedForm = { template_id: (fromTemplate || selected)?.id ?? templates?.[0]?.id ?? 0, name: '', cadence: 'weekly', weekday: 0, hour_local: 8, email_groups: [...pickGroups], enabled: true };
   }
   function editSchedule(s: Schedule) {
-    errs = {};
     schedForm = {
       id: s.id, version: s.version, template_id: s.template_id, name: s.name,
       cadence: s.cadence, weekday: s.weekday, hour_local: s.hour_local,
       email_groups: [...(s.email_groups || [])], enabled: s.enabled,
     };
-  }
-  async function saveSchedule() {
-    if (!schedForm) return;
-    busy = true; errs = {};
-    try {
-      const body = {
-        template_id: schedForm.template_id, name: schedForm.name,
-        cadence: schedForm.cadence,
-        weekday: schedForm.cadence === 'daily' ? null : schedForm.weekday,
-        hour_local: schedForm.hour_local, email_groups: schedForm.email_groups, enabled: schedForm.enabled,
-      };
-      if (schedForm.id) {
-        await api.patch(`/api/v1/reports/schedules/${schedForm.id}`, { ...body, version: schedForm.version });
-        toast('Schedule saved');
-      } else {
-        await api.post('/api/v1/reports/schedules', body);
-        toast('Schedule created');
-      }
-      schedForm = null;
-      await load();
-    } catch (e) {
-      if (e instanceof ApiError) {
-        errs = e.fieldErrors;
-        if (!Object.keys(errs).length) toast(e.message, 'error');
-      } else toast(String(e), 'error');
-    } finally { busy = false; }
   }
   async function removeSchedule(s: Schedule) {
     if (!await askConfirm({
@@ -234,11 +153,6 @@
     } catch (e) {
       toast(e instanceof ApiError ? e.message : String(e), 'error');
     }
-  }
-
-  function toggleIn(list: string[] | undefined, v: string): string[] {
-    const cur = list || [];
-    return cur.includes(v) ? cur.filter((x) => x !== v) : [...cur, v];
   }
 
   async function toggleScheduleEnabled(s: Schedule) {
@@ -270,6 +184,7 @@
     if (!f) return '';
     return Object.entries(f).map(([k, v]) => `${k}=${Array.isArray(v) ? v.join('|') : v}`).join(' · ');
   });
+  const ticon = (t: Template) => { const k = `${t.template_key ?? ''} ${t.name}`.toLowerCase(); return /overdue/.test(k) ? 'alert' : /due|soon|week/.test(k) ? 'clock' : /block/.test(k) ? 'x' : /sign/.test(k) ? 'edit' : /verif/.test(k) ? 'eye' : /finish|done|complete/.test(k) ? 'check' : /prioriti/.test(k) ? 'flag' : /swci|status/.test(k) ? 'grid' : 'layers'; };
   const isDigest = $derived(preview?.kind === 'digest' || selected?.definition?.kind === 'digest');
 </script>
 
@@ -277,7 +192,7 @@
   <div class="page-head">
     <div>
       <h1>Reports</h1>
-      <div class="sub">Pick a template to preview the risk list and email. Admins can send now or schedule delivery via email groups.</div>
+      <div class="sub">Pick a template to preview the list and email. Admins can send now or schedule delivery via email groups.</div>
     </div>
   </div>
 
@@ -292,16 +207,10 @@
         <ul class="tmpl-list">
           {#each templates as t}
             <li>
-              <button class:on={selected?.id === t.id} onclick={() => openTemplate(t)}>
-                <strong>{t.name}</strong>
-                <span class="muted">{t.description || t.template_key}</span>
-              </button>
+              <button class:on={selected?.id === t.id} onclick={() => openTemplate(t)}><span class="ti"><Icon name={ticon(t)} size={17} /></span><span><strong>{t.name}</strong>{#if t.description}<small>{t.description}</small>{/if}</span></button>
             </li>
           {/each}
         </ul>
-        {#if isAdmin}
-          <p class="hint cron">Linux cron: <code>python manage.py reports</code> hourly (or daily).</p>
-        {/if}
       </div>
 
       <div class="main">
@@ -414,6 +323,7 @@
                             <td>
                               {#if c.key === 'risk_key' && r._href}
                                 <a href={String(r._href)}>{r[c.key] ?? '—'}</a>
+                              {:else if c.key === 'swci' && r._path}<a href={String(r._path)}>{r[c.key]}</a>
                               {:else}{r[c.key] ?? '—'}{/if}
                             </td>
                           {/each}
@@ -453,19 +363,8 @@
             <div class="card send">
               <div class="card-head"><h3>Send or schedule</h3></div>
               <div class="pad form">
-                <fieldset>
-                  <legend>Email groups</legend>
-                  {#if groups.length}
-                    {#each groups as g}
-                      <label class="chk">
-                        <input type="checkbox" checked={pickGroups.includes(g.group_key)} onchange={() => toggleGroup(g.group_key)} />
-                        {g.name}<span class="muted"> · {g.member_count}</span>
-                      </label>
-                    {/each}
-                  {:else}
-                    <span class="muted">No active groups — create them under Administration → Email groups.</span>
-                  {/if}
-                </fieldset>
+                <div class="grp">{#each groups as g}{@const on = pickGroups.includes(g.group_key)}<button type="button" aria-pressed={on} class:on onclick={() => toggleGroup(g.group_key)}><span><Icon name={on ? 'check' : 'inbox'} size={13} /></span>{g.name}<small>{g.member_count}</small></button>
+                  {:else}<span class="muted">No active groups. Create them under Administration → Email groups.</span>{/each}</div>
                 <div class="row">
                   <button class="btn sm" disabled={busy} onclick={refreshEmailPreview}>
                     <Icon name="message" size={13} />Email preview
@@ -493,7 +392,7 @@
         <div class="card-head">
           <div>
             <h3>Schedules</h3>
-            <div class="muted small">Automatic delivery when cron hits the matching local hour.</div>
+            <div class="muted small">Sent automatically at the hour you choose.</div>
           </div>
           <button class="btn sm primary" onclick={() => startSchedule()}><Icon name="plus" size={13} />New schedule</button>
         </div>
@@ -507,42 +406,19 @@
             <button class="btn sm" onclick={() => startSchedule()}>Create schedule</button>
           </div>
         {:else}
-          <div class="sched-list">
-            {#each schedules as s}
-              <article class="sched-card" class:off={!s.enabled}>
-                <button class="sched-main" onclick={() => editSchedule(s)}>
-                  <div class="sched-top">
-                    <span class="cadence-pill" class:weekly={s.cadence === 'weekly'} class:monthly={s.cadence === 'monthly'}>
-                      {cadenceLabel(s.cadence)}
-                    </span>
-                    <span class="sched-when">{scheduleWhen(s)}</span>
-                    {#if !s.enabled}<span class="paused">Paused</span>{/if}
-                  </div>
-                  <strong class="sched-name">{s.name}</strong>
-                  <div class="sched-meta">
-                    <span>{s.template_name || 'Template'}</span>
-                    <span class="dot">·</span>
-                    <span>{(s.email_groups || []).length
-                      ? (s.email_groups || []).map((k) => groups.find((g) => g.group_key === k)?.name || k).join(', ')
-                      : 'No groups'}</span>
-                  </div>
-                  <div class="sched-last">
-                    {#if s.last_run_at}
-                      Last run {fmtDateTime(s.last_run_at)}
-                      {#if s.last_status}<span class="status" class:ok={s.last_status === 'sent' || s.last_status === 'dry_run'} class:bad={s.last_status === 'failed'}>{s.last_status}</span>{/if}
-                    {:else}
-                      Never run
-                    {/if}
-                  </div>
+          <div class="sl">
+            {#each schedules as s (s.id)}{@const next = nextRuns(s, 1)[0]}{@const tm = templates?.find((x) => x.id === s.template_id)}
+              <div class="sc" class:off={!s.enabled}>
+                <button class="sm2" onclick={() => editSchedule(s)}>
+                  <span class="si"><Icon name={tm ? ticon(tm) : 'layers'} size={16} /></span>
+                  <span class="sx"><b>{s.name}</b><small>{whenText(s)} · {(s.email_groups || []).map((k) => groups.find((g) => g.group_key === k)?.name || k).join(', ') || 'No groups'}</small></span>
+                  <span class="cd">{cadenceLabel(s.cadence)}</span>
+                  <span class="sn">{#if s.enabled && next}<small>Next</small><b>{runDay(next)}, {hhmm(s.hour_local)}</b>{:else}<small>&nbsp;</small><b>Paused</b>{/if}</span>
+                  <span class="sn">{#if s.last_run_at}<small>Last</small><b class:bad={s.last_status === 'failed'}>{s.last_status === 'failed' ? 'Failed' : s.last_status === 'dry_run' ? 'Dry run' : s.last_status === 'sent' ? 'Sent' : s.last_status ?? ''} {fmtDateTime(s.last_run_at)}</b>{:else}<small>Last</small><b class="nv">Never run</b>{/if}</span>
                 </button>
-                <div class="sched-actions">
-                  <button class="btn ghost sm" title={s.enabled ? 'Pause' : 'Enable'} onclick={() => toggleScheduleEnabled(s)}>
-                    {s.enabled ? 'Pause' : 'Enable'}
-                  </button>
-                  <button class="btn ghost sm" onclick={() => editSchedule(s)}><Icon name="edit" size={13} /></button>
-                  <button class="btn ghost sm danger" onclick={() => removeSchedule(s)}><Icon name="trash" size={13} /></button>
-                </div>
-              </article>
+                <label class="tg" title={s.enabled ? 'Pause' : 'Switch on'}><input type="checkbox" role="switch" checked={s.enabled} onchange={() => toggleScheduleEnabled(s)} aria-label="{s.name} active" /><i></i></label>
+                <button class="sd" onclick={() => removeSchedule(s)} aria-label="Delete {s.name}" title="Delete"><Icon name="trash" size={15} /></button>
+              </div>
             {/each}
           </div>
         {/if}
@@ -552,7 +428,7 @@
         <div class="card-head"><h3>Recent runs</h3></div>
         <DataGrid rows={runs} columns={runCols} rowKey={(r) => r.id} mode="client" sort="-ran_at"
           exportName="lego-report-runs" storageKey="report-runs" height="240px">
-          {#snippet empty()}<strong>No runs yet</strong>Send a report or wait for cron.{/snippet}
+          {#snippet empty()}<strong>No runs yet</strong>Send a report, or wait for a schedule.{/snippet}
         </DataGrid>
       </div>
     {/if}
@@ -560,128 +436,17 @@
 </div>
 
 {#if schedForm}
-  <Modal title={schedForm.id ? 'Edit schedule' : 'Schedule delivery'} onclose={() => (schedForm = null)} width={560}>
-    <div class="sched-form">
-      <div class="live-summary">
-        <Icon name="clock" size={16} />
-        <span>{scheduleSummary(schedForm)}</span>
-      </div>
-
-      <label class="field" class:invalid={!!errs.name}>Name
-        <input bind:value={schedForm.name} placeholder="e.g. Monday overdue digest" />
-        {#if errs.name}<span class="err">{errs.name}</span>{/if}
-      </label>
-
-      <label class="field" class:invalid={!!errs.template_id}>Report template
-        <Select value={String(schedForm.template_id)}
-          onchange={(v) => { if (schedForm && v) schedForm.template_id = Number(v); }}
-          options={(templates || []).map((t) => ({ value: String(t.id), label: t.name }))} />
-        {#if errs.template_id}<span class="err">{errs.template_id}</span>{/if}
-      </label>
-
-      <div class="block">
-        <div class="block-label">Frequency</div>
-        <div class="seg three" role="group" aria-label="Frequency">
-          <button type="button" class:on={schedForm.cadence === 'daily'}
-            onclick={() => { if (schedForm) { schedForm.cadence = 'daily'; schedForm.weekday = null; } }}>Daily</button>
-          <button type="button" class:on={schedForm.cadence === 'weekly'}
-            onclick={() => { if (schedForm) { schedForm.cadence = 'weekly'; if (schedForm.weekday == null || schedForm.weekday > 6) schedForm.weekday = 0; } }}>Weekly</button>
-          <button type="button" class:on={schedForm.cadence === 'monthly'}
-            onclick={() => { if (schedForm) { schedForm.cadence = 'monthly'; if (schedForm.weekday == null || schedForm.weekday < 1) schedForm.weekday = 1; } }}>Monthly</button>
-        </div>
-      </div>
-
-      {#if schedForm.cadence === 'weekly'}
-        <div class="block" class:bad={!!errs.weekday}>
-          <div class="block-label">Day of week</div>
-          <div class="days" role="group" aria-label="Weekday">
-            {#each WEEKDAYS as d}
-              <button type="button" class:on={schedForm.weekday === d.value} title={d.label}
-                onclick={() => { if (schedForm) schedForm.weekday = d.value; }}>{d.short}</button>
-            {/each}
-          </div>
-          {#if errs.weekday}<span class="err">{errs.weekday}</span>{/if}
-        </div>
-      {:else if schedForm.cadence === 'monthly'}
-        <div class="block" class:bad={!!errs.weekday}>
-          <div class="block-label">Day of month</div>
-          <div class="month-days" role="group" aria-label="Day of month">
-            {#each Array.from({ length: 31 }, (_, i) => i + 1) as d}
-              <button type="button" class:on={schedForm.weekday === d}
-                onclick={() => { if (schedForm) schedForm.weekday = d; }}>{d}</button>
-            {/each}
-          </div>
-          <p class="muted small">If the month is shorter (e.g. 31st in February), it runs on the last day.</p>
-          {#if errs.weekday}<span class="err">{errs.weekday}</span>{/if}
-        </div>
-      {/if}
-
-      <div class="block">
-        <div class="block-label">Local time</div>
-        <div class="time-row">
-          <Select value={String(schedForm.hour_local)}
-            onchange={(v) => { if (schedForm && v != null) schedForm.hour_local = Number(v); }}
-            options={HOURS} />
-          <span class="muted small">Server local hour — cron should call <code>manage.py reports</code> at least hourly.</span>
-        </div>
-      </div>
-
-      <div class="block" class:bad={!!errs.email_groups}>
-        <div class="block-label">Send to</div>
-        {#if groups.length}
-          <div class="group-picks">
-            {#each groups as g}
-              <button type="button" class="group-chip" class:on={schedForm.email_groups.includes(g.group_key)}
-                onclick={() => { if (schedForm) schedForm.email_groups = toggleIn(schedForm.email_groups, g.group_key); }}>
-                <span>{g.name}</span>
-                <em>{g.member_count}</em>
-              </button>
-            {/each}
-          </div>
-        {:else}
-          <p class="muted small">No active email groups — create some under Administration → Email groups.</p>
-        {/if}
-        {#if errs.email_groups}<span class="err">{errs.email_groups}</span>{/if}
-      </div>
-
-      <label class="switch">
-        <input type="checkbox" bind:checked={schedForm.enabled} />
-        <span class="track" aria-hidden="true"></span>
-        <span class="switch-text">
-          <strong>{schedForm.enabled ? 'Active' : 'Paused'}</strong>
-          <span class="muted">{schedForm.enabled ? 'Will run when the schedule matches.' : 'Kept on file but skipped by cron.'}</span>
-        </span>
-      </label>
-    </div>
-    {#snippet footer()}
-      <button class="btn" onclick={() => (schedForm = null)}>Cancel</button>
-      <button class="btn primary" disabled={busy} onclick={saveSchedule}>
-        {schedForm.id ? 'Save schedule' : 'Create schedule'}
-      </button>
-    {/snippet}
-  </Modal>
+  <ScheduleForm start={schedForm} templates={templates ?? []} {groups} icon={(id) => { const x = templates?.find((y) => y.id === id); return x ? ticon(x) : 'layers'; }} onclose={() => (schedForm = null)} ondone={() => { schedForm = null; load(); }} />
 {/if}
 
 <style>
-  .layout { display: grid; grid-template-columns: 260px 1fr; gap: 12px; align-items: start; }
+  .layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 12px; align-items: start; }
   .tmpl-list { list-style: none; margin: 0; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
-  .tmpl-list button {
-    width: 100%; text-align: left; display: flex; flex-direction: column; gap: 2px;
-    padding: 10px 12px; border: 0; border-radius: var(--radius-sm); background: transparent;
-    color: var(--text-1); cursor: pointer; font: inherit;
-  }
-  .tmpl-list button:hover { background: var(--bg-2); }
-  .tmpl-list button.on { background: var(--bg-3); }
-  .tmpl-list strong { font-size: var(--text-sm); }
-  .tmpl-list .muted { font-size: var(--text-xs); color: var(--text-4); }
-  .hint { margin: 8px 12px 12px; font-size: var(--text-xs); color: var(--text-4); }
-  .hint code { font-family: var(--font-mono); }
+  .tmpl-list button { display: flex; align-items: center; gap: 13px; width: 100%; padding: 10px 12px 10px 10px; border: 0; border-radius: 15px; background: none; color: var(--text-1); font: inherit; text-align: left; cursor: pointer; transition: background .12s; }
+  .tmpl-list button:hover { background: var(--row-hover); } .tmpl-list button.on { background: var(--sel-row); } .tmpl-list button > span:last-child { min-width: 0; line-height: 1.4; } .tmpl-list strong { display: block; font-weight: 630; } .tmpl-list small { display: block; color: var(--text-4); font-size: var(--text-sm); } .ti { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; background: var(--wash); color: var(--text-3); transition: background .14s, color .14s; } .on .ti { background: var(--accent-strong); color: #fff; }
   .main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
   .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-  .kpis { display: flex; gap: 18px; padding: 8px 14px; border-bottom: 1px solid var(--border-1); }
-  .kpis div { display: flex; flex-direction: column; gap: 2px; }
-  .kpis b { font-size: var(--text-lg); }
-  .kpis b.asof { font-size: var(--text-sm); font-weight: 600; }
+  .kpis { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 18px 14px; } .kpis div { display: flex; flex-direction: column; gap: 1px; min-width: 96px; padding: 10px 15px; border-radius: 15px; background: var(--wash-2); } .kpis span { font-size: var(--text-sm); } .kpis b { font-family: var(--font-display); font-size: 22px; font-weight: 640; letter-spacing: -.02em; line-height: 1.2; } .kpis b.asof { font-size: var(--text-md); }
   .digest-view { padding: 12px 14px 16px; display: flex; flex-direction: column; gap: 16px; }
   .digest-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
   .digest-kpi {
@@ -714,10 +479,6 @@
     border-radius: var(--radius-sm); white-space: pre-wrap; font-family: var(--font-mono);
     font-size: var(--text-xs); max-height: 200px; overflow: auto;
   }
-  .chk { display: flex; flex-direction: row; align-items: center; gap: 8px; font-weight: 500; color: var(--text-2); font-size: var(--text-sm); }
-  fieldset { border: 1px solid var(--border-1); border-radius: var(--radius-sm); padding: 8px 10px; margin: 0; display: flex; flex-wrap: wrap; gap: 8px 14px; }
-  fieldset legend { padding: 0 4px; font-size: var(--text-sm); color: var(--text-3); font-weight: 600; }
-  .err { color: var(--error); font-weight: 500; font-size: var(--text-xs); }
   .run { margin: 0; padding: 10px; background: var(--bg-2); border: 1px solid var(--border-1); border-radius: var(--radius-sm); font-size: var(--text-xs); max-height: 160px; overflow: auto; }
   .muted { color: var(--text-4); }
   .small { font-size: var(--text-xs); }
@@ -725,124 +486,19 @@
   .sched-section .card-head { padding-bottom: 8px; align-items: flex-start; }
   .sched-empty {
     display: flex; align-items: center; gap: 14px; margin: 8px 14px 16px; padding: 18px 16px;
-    border: 1px dashed var(--border-2); border-radius: var(--radius-md); color: var(--text-3);
+    border-radius: 18px; background: var(--wash-2); color: var(--text-3);
   }
   .sched-empty :global(svg) { flex: none; color: var(--text-4); }
   .sched-empty strong { display: block; color: var(--text-1); margin-bottom: 2px; }
   .sched-empty p { margin: 0; font-size: var(--text-sm); }
   .sched-empty .btn { margin-left: auto; }
 
-  .sched-list { display: flex; flex-direction: column; gap: 8px; padding: 4px 14px 16px; }
-  .sched-card {
-    display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: stretch;
-    border: 1px solid var(--border-1); border-radius: var(--radius-md); background: var(--bg-1);
-    transition: border-color 0.12s, background 0.12s;
-  }
-  .sched-card:hover { border-color: var(--border-2); background: var(--bg-2); }
-  .sched-card.off { opacity: 0.72; }
-  .sched-main {
-    text-align: left; border: 0; background: transparent; padding: 14px 16px; cursor: pointer;
-    color: inherit; font: inherit; display: flex; flex-direction: column; gap: 6px; min-width: 0;
-  }
-  .sched-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .cadence-pill {
-    display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px;
-    font-size: var(--text-xs); font-weight: 600; letter-spacing: 0.02em;
-    background: var(--bg-3); color: var(--text-2); border: 1px solid var(--border-1);
-  }
-  .cadence-pill.weekly { background: var(--accent-soft); color: var(--accent-muted); border-color: transparent; }
-  .cadence-pill.monthly { background: color-mix(in srgb, #2563eb 12%, transparent); color: #2563eb; border-color: transparent; }
-  :global(:root[data-theme='dark']) .cadence-pill.monthly { color: #93c5fd; }
-  .sched-when { font-size: var(--text-sm); font-weight: 600; color: var(--text-1); font-variant-numeric: tabular-nums; }
-  .paused {
-    font-size: var(--text-xs); font-weight: 600; color: var(--text-4);
-    padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border-1);
-  }
-  .sched-name { font-size: var(--text-md); font-weight: 600; color: var(--text-1); }
-  .sched-meta { font-size: var(--text-sm); color: var(--text-3); display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
-  .sched-meta .dot { color: var(--text-4); }
-  .sched-last { font-size: var(--text-xs); color: var(--text-4); display: flex; align-items: center; gap: 6px; }
-  .status {
-    text-transform: uppercase; letter-spacing: 0.03em; font-weight: 700; font-size: 10px;
-    padding: 1px 6px; border-radius: 999px; background: var(--bg-3); color: var(--text-3);
-  }
-  .status.ok { background: var(--success-soft); color: var(--success); }
-  .status.bad { background: var(--error-soft); color: var(--error); }
-  .sched-actions { display: flex; align-items: center; gap: 2px; padding: 8px 10px; border-left: 1px solid var(--border-1); }
-
-  .sched-form { display: flex; flex-direction: column; gap: 16px; padding: 4px 0 8px; }
-  .live-summary {
-    display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px;
-    background: var(--bg-2); border: 1px solid var(--border-1); border-radius: var(--radius-md);
-    font-size: var(--text-sm); color: var(--text-2); line-height: 1.4;
-  }
-  .live-summary :global(svg) { flex: none; margin-top: 1px; color: var(--accent); }
-  .sched-form .field { display: flex; flex-direction: column; gap: 5px; }
-  .block { display: flex; flex-direction: column; gap: 8px; }
-  .block.bad .block-label { color: var(--error); }
-  .block-label { font-size: var(--text-sm); font-weight: 600; color: var(--text-3); }
-  .seg {
-    display: grid; grid-template-columns: 1fr 1fr; gap: 0; padding: 3px;
-    background: var(--bg-2); border: 1px solid var(--border-1); border-radius: var(--radius-md);
-  }
-  .seg.three { grid-template-columns: 1fr 1fr 1fr; }
-  .seg button {
-    height: 34px; border: 0; border-radius: calc(var(--radius-md) - 2px); background: transparent;
-    color: var(--text-3); font: inherit; font-size: var(--text-sm); font-weight: 600; cursor: pointer;
-  }
-  .seg button:hover { color: var(--text-1); }
-  .seg button.on { background: var(--bg-1); color: var(--text-1); box-shadow: var(--shadow-sm); }
-  .days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
-  .days button {
-    height: 36px; border: 1px solid var(--border-1); border-radius: var(--radius-sm);
-    background: var(--bg-1); color: var(--text-3); font: inherit; font-size: var(--text-sm);
-    font-weight: 600; cursor: pointer;
-  }
-  .days button:hover { border-color: var(--border-3); color: var(--text-1); }
-  .days button.on { background: var(--accent-strong); border-color: var(--accent-strong); color: #fff; }
-  .month-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
-  .month-days button {
-    height: 32px; border: 1px solid var(--border-1); border-radius: var(--radius-sm);
-    background: var(--bg-1); color: var(--text-3); font: inherit; font-size: var(--text-sm);
-    font-weight: 600; cursor: pointer; font-variant-numeric: tabular-nums;
-  }
-  .month-days button:hover { border-color: var(--border-3); color: var(--text-1); }
-  .month-days button.on { background: var(--accent-strong); border-color: var(--accent-strong); color: #fff; }
-  .time-row { display: grid; grid-template-columns: 140px 1fr; gap: 12px; align-items: center; }
-  .time-row code { font-family: var(--font-mono); font-size: var(--text-xs); }
-  .group-picks { display: flex; flex-wrap: wrap; gap: 8px; }
-  .group-chip {
-    display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px 0 12px;
-    border: 1px solid var(--border-2); border-radius: 999px; background: var(--bg-1);
-    color: var(--text-2); font: inherit; font-size: var(--text-sm); font-weight: 500; cursor: pointer;
-  }
-  .group-chip em { font-style: normal; font-size: var(--text-xs); color: var(--text-4); font-variant-numeric: tabular-nums; }
-  .group-chip:hover { border-color: var(--border-3); color: var(--text-1); }
-  .group-chip.on { background: var(--accent-soft); border-color: transparent; color: var(--accent-muted); }
-  .group-chip.on em { color: var(--accent-muted); }
-  .switch {
-    display: grid; grid-template-columns: 40px 1fr; gap: 12px; align-items: center;
-    padding: 12px 14px; border: 1px solid var(--border-1); border-radius: var(--radius-md); cursor: pointer;
-  }
-  .switch input { position: absolute; opacity: 0; pointer-events: none; }
-  .track {
-    width: 40px; height: 22px; border-radius: 999px; background: var(--bg-3); border: 1px solid var(--border-2);
-    position: relative; transition: background 0.15s, border-color 0.15s;
-  }
-  .track::after {
-    content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
-    background: #fff; box-shadow: var(--shadow-sm); transition: transform 0.15s;
-  }
-  .switch:has(input:checked) .track { background: var(--accent-strong); border-color: var(--accent-strong); }
-  .switch:has(input:checked) .track::after { transform: translateX(18px); }
-  .switch-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-  .switch-text strong { font-size: var(--text-sm); color: var(--text-1); }
-
+  .sl { display: flex; flex-direction: column; gap: 4px; padding: 4px 12px 14px; } .sc { display: flex; align-items: center; gap: 8px; padding-right: 12px; border-radius: 18px; transition: background .14s; } .sc:hover { background: var(--wash-2); } .sc.off .sm2 { opacity: .55; } .sm2 { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; padding: 8px 10px; border: 0; background: none; color: var(--text-1); font: inherit; text-align: left; cursor: pointer; } .si { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 11px; background: var(--wash); color: var(--text-2); } .sx { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.4; } .sx b { font-weight: 640; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .sx small { color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .cd { flex: none; padding: 4px 12px; border-radius: 999px; background: var(--wash); color: var(--text-2); font-weight: 600; font-size: var(--text-md); } .sn { flex: none; width: 196px; display: flex; flex-direction: column; line-height: 1.35; } .sn small { color: var(--text-4); font-size: 11px; } .sn b { font-weight: 600; } .sn .bad { color: var(--error); } .sn .nv { color: var(--text-4); font-weight: 500; }
+  .tg { position: relative; flex: none; width: 38px; height: 22px; } .tg input { position: absolute; inset: 0; width: 100% !important; height: 100% !important; margin: 0; opacity: 0; cursor: pointer; } .tg i { position: absolute; inset: 0; border-radius: 999px; background: var(--border-3); pointer-events: none; transition: background .2s; } .tg i::after { content: ''; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .22s cubic-bezier(.3, 1.4, .5, 1); } .tg input:checked + i { background: #1f9d6b; } .tg input:checked + i::after { transform: translateX(16px); } .tg input:focus-visible + i { outline: 2px solid var(--focus); outline-offset: 2px; } .sd { flex: none; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--text-4); cursor: pointer; } .sd:hover { background: var(--error-soft); color: var(--error); }
+  .grp { display: flex; flex-wrap: wrap; gap: 8px; max-height: 148px; margin-bottom: 14px; overflow: auto; } .grp button { display: inline-flex; align-items: center; gap: 9px; padding: 5px 14px 5px 5px; border: 0; border-radius: 999px; background: var(--wash-2); color: var(--text-2); font: inherit; font-weight: 600; cursor: pointer; transition: background .14s, color .14s; } .grp button > span { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--wash); } .grp small { color: var(--text-4); font-weight: 600; } .grp .on { background: var(--sel); color: var(--sel-fg); } .grp .on > span { background: color-mix(in srgb, var(--sel-fg) 18%, transparent); } .grp .on small { color: color-mix(in srgb, var(--sel-fg) 84%, transparent); }
   @media (max-width: 960px) {
     .layout { grid-template-columns: 1fr; }
-    .time-row { grid-template-columns: 1fr; }
-    .sched-card { grid-template-columns: 1fr; }
-    .sched-actions { border-left: 0; border-top: 1px solid var(--border-1); justify-content: flex-end; }
+    .sm2 { flex-wrap: wrap; gap: 8px 14px; } .sx { flex-basis: calc(100% - 64px); } .sn { width: auto; }
     .sched-empty { flex-wrap: wrap; }
     .sched-empty .btn { margin-left: 0; }
     .digest-grid { grid-template-columns: 1fr; }

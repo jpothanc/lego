@@ -10,6 +10,18 @@
   let open = $state(false);
   let root: HTMLDivElement;
 
+  // Long lists (hundreds of SWCIs): type to narrow, and only draw what can be read.
+  const MAX = 80;
+  let q = $state('');
+  let box = $state<HTMLInputElement | null>(null);
+  const long = $derived(options.length > 10);
+  const hits = $derived.by(() => {
+    const w = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const m = options.filter((o) => w.every((x) => o.label.toLowerCase().includes(x)));
+    return w.length || !long ? m : [...m.filter((o) => selected.includes(o.value)), ...m.filter((o) => !selected.includes(o.value))];
+  });
+  $effect(() => { if (open) { q = ''; queueMicrotask(() => box?.focus()); } });
+
   function toggle(v: string) {
     selected = selected.includes(v) ? selected.filter((x) => x !== v) : [...selected, v];
     onchange?.(selected);
@@ -32,15 +44,17 @@
   </button>
   {#if open}
     <div class="menu" role="listbox" aria-multiselectable="true">
-      {#each options as o (o.value)}
+      {#if long}<input class="find" bind:this={box} bind:value={q} placeholder="Type to find…" aria-label="Find in {label}" />{/if}
+      {#each hits.slice(0, MAX) as o (o.value)}
         <label class="opt">
           <input type="checkbox" checked={selected.includes(o.value)} onchange={() => toggle(o.value)} />
           {#if o.color}<i style="background:{o.color}"></i>{/if}
           <span>{o.label}</span>
         </label>
       {:else}
-        <div class="muted small" style="padding:8px">No options</div>
+        <div class="muted small" style="padding:8px">{q ? 'No matches' : 'No options'}</div>
       {/each}
+      {#if hits.length > MAX}<div class="muted small" style="padding:6px 10px">{hits.length - MAX} more: type to narrow</div>{/if}
       {#if selected.length}
         <button type="button" class="btn ghost sm clear" onclick={clear}>Clear</button>
       {/if}
@@ -60,5 +74,6 @@
   .opt { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--radius-sm); cursor: pointer; font-size: var(--text-md); }
   .opt:hover { background: var(--row-hover); }
   i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .find { position: sticky; top: -6px; z-index: 1; width: 100%; margin-bottom: 4px; background: var(--bg-elev); }
   .clear { width: 100%; justify-content: center; margin-top: 4px; }
 </style>

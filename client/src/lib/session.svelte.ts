@@ -2,6 +2,7 @@
 // Loaded once by the layout; admin screens call reloadMeta() after changes so
 // every screen picks up new fields / tags / statuses without a refresh.
 import { api, qs } from './api';
+import { chosenStream, setStream } from './viewas';
 import type { Me, Meta } from './types';
 
 export const session = $state({
@@ -19,10 +20,11 @@ export async function loadSession(): Promise<void> {
   session.denied = null;
   try {
     const [me, meta] = await Promise.all([api.get<Me>('/api/v1/me'), api.get<Meta>('/api/v1/meta')]);
+    // A stream that was closed, or that this person left: back to everything they have.
+    if (chosenStream() && me.streams && !me.stream) { setStream(null); return; }
     session.me = me;
     session.meta = meta;
-    loadPeople();
-    loadMyTeams();
+    if (!isSwciLead()) { loadPeople(); loadMyTeams(); }
   } catch (e) {
     const d = (e as any)?.details;
     if ((e as any)?.status === 403 && d?.reason) session.denied = { reason: d.reason, message: (e as Error).message };
@@ -34,6 +36,21 @@ export async function loadSession(): Promise<void> {
 
 export async function reloadMeta(): Promise<void> {
   session.meta = await api.get<Meta>('/api/v1/meta');
+}
+
+/** The restricted access level: My work is the whole app. The server enforces it (api/deps.py). */
+export function isSwciLead(): boolean {
+  return session.me?.role === 'swci_lead';
+}
+
+/** Risk team access level: same view as a risk lead; drives assigned initiatives. */
+export function isRiskMember(): boolean {
+  return session.me?.role === 'risk_member';
+}
+
+/** The risk register's screens (config: features.risks). Hidden, not removed. */
+export function risksOn(): boolean {
+  return !!session.me?.features?.risks;
 }
 
 export function can(perm: string): boolean {

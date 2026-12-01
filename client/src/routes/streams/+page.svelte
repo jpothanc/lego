@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { risksOn } from '$lib/session.svelte';
   // Streams — one card per stream with queue health; your streams first.
   // Each card shows its stream lead and risk leads.
   import { api, ApiError } from '$lib/api';
@@ -61,7 +62,7 @@
               <span class="muted small">{t.members.length} {t.members.length === 1 ? 'person' : 'people'} · {t.applications} application{t.applications === 1 ? '' : 's'}</span></div>
             {#if t.my_role}<span class="chip accent">{ROLE_LABEL[t.my_role] ?? 'your stream'}</span>{/if}
           </div>
-          <div class="nums">
+          {#if risksOn()}<div class="nums">
             <div><b>{t.stats.open}</b><span>open</span></div>
             <div class:bad={t.stats.overdue > 0}><b>{t.stats.overdue}</b><span>overdue</span></div>
             <div class:warn={t.stats.unassigned > 0}><b>{t.stats.unassigned}</b><span>unassigned</span></div>
@@ -75,7 +76,7 @@
             <div class="foot muted small">{t.stats.top_sev} {sevLabel.toLowerCase()} · {t.stats.due_7} due in 7 days</div>
           {:else}
             <div class="foot muted small">Queue is clear.</div>
-          {/if}
+          {/if}{/if}
           <div class="people">
             {#each t.members.slice(0, 8) as m (m.user_id)}
               <span class="av" class:lead={m.role === 'risk_lead'} class:slead={m.role === 'stream_lead'} title="{m.display_name} · {ROLE_LABEL[m.role]}">{initials(m.display_name)}</span>
@@ -84,7 +85,7 @@
           </div>
         </a>
       {/each}
-      {#if !onlyMine && !q.trim() && (can('risk.read_all') || data.no_team.open)}
+      {#if risksOn() && !onlyMine && !q.trim() && (can('risk.read_all') || data.no_team.open)}
         <a class="card team none" href="/risks?team=none&open=true">
           <div class="th"><span class="sw"></span><div class="tn"><b>No stream</b><span class="muted small">Open risks not in any stream — only admins and named people see these</span></div></div>
           <div class="nums">

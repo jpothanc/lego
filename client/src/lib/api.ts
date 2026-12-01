@@ -1,5 +1,7 @@
 // Thin typed client over /api/v1. Errors arrive as {error:{code,message,details}}.
 
+import { viewAsHeaders } from './viewas';
+
 const BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? '';
 
 export interface FieldIssue { field: string; message: string }
@@ -28,12 +30,25 @@ export class ApiError extends Error {
 
 export interface Timed<T> { data: T; ms: number | null }
 
+// Big lists carry an ETag: the last answer is kept in this tab, and "unchanged" (304) reuses it as it is,
+// so nothing is sent, parsed or drawn again. Never kept beyond the page, and apart per person and stream.
+const kept = new Map<string, { tag: string; data: unknown }>();
+const KEEP = 24;
+const keyOf = (path: string) => JSON.stringify(viewAsHeaders()) + path;
+function keep(key: string, tag: string, data: unknown) {
+  kept.delete(key);
+  kept.set(key, { tag, data });
+  if (kept.size > KEEP) kept.delete(kept.keys().next().value!);
+}
+
 async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Timed<T>> {
   let res: Response;
+  const key = method === 'GET' ? keyOf(path) : '', old = key ? kept.get(key) : undefined;
   try {
     res = await fetch(BASE + path, {
       method,
-      headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+      headers: { ...viewAsHeaders(), ...(old ? { 'If-None-Match': old.tag } : {}), ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+      ...(old ? { cache: 'no-store' as RequestCache } : {}),
       body: body !== undefined ? JSON.stringify(body) : undefined,
       signal,
       credentials: 'same-origin'
@@ -44,6 +59,7 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
   }
   const cid = res.headers.get('X-Correlation-Id');
   const ms = Number(res.headers.get('X-Duration-Ms')) || null;
+  if (res.status === 304 && old) { keep(key, old.tag, old.data); return { data: old.data as T, ms }; }
   if (res.status === 204) return { data: undefined as T, ms };
   const text = await res.text();
   let json: any = null;
@@ -53,13 +69,15 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     throw new ApiError(res.status, err?.code ?? 'http_' + res.status,
       err?.message ?? `Request failed (${res.status})`, err?.details ?? null, cid);
   }
+  const tag = key ? res.headers.get('ETag') : null;
+  if (tag) keep(key, tag, json);
   return { data: json as T, ms };
 }
 
 async function uploadRequest<T>(path: string, form: FormData, signal?: AbortSignal): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(BASE + path, { method: 'POST', body: form, signal, credentials: 'same-origin' });
+    res = await fetch(BASE + path, { method: 'POST', headers: viewAsHeaders(), body: form, signal, credentials: 'same-origin' });
   } catch (e) {
     if ((e as Error).name === 'AbortError') throw e;
     throw new ApiError(0, 'network', 'Cannot reach the Lego API. Is the server running?', null, null);
@@ -78,6 +96,8 @@ async function uploadRequest<T>(path: string, form: FormData, signal?: AbortSign
 
 export const api = {
   get: <T>(path: string, signal?: AbortSignal) => request<T>('GET', path, undefined, signal).then((r) => r.data),
+  /** What this tab last got for a list, at once; api.get then checks it. Treat it as read-only. */
+  last: <T>(path: string): T | null => (kept.get(keyOf(path))?.data as T) ?? null,
   timed: <T>(path: string, signal?: AbortSignal) => request<T>('GET', path, undefined, signal),
   post: <T>(path: string, body: unknown = {}) => request<T>('POST', path, body).then((r) => r.data),
   patch: <T>(path: string, body: unknown) => request<T>('PATCH', path, body).then((r) => r.data),

@@ -63,7 +63,7 @@ class ApprovalService:
             conds.append(func.lower(app_user.c.user_id).in_(list(leads)))
         out = [{"user_id": r[0], "display_name": r[1], "stream_role": leads.get(r[0].lower())} for r in conn.execute(
             select(app_user.c.user_id, app_user.c.display_name)
-            .where(app_user.c.active == True, or_(*conds)).order_by(app_user.c.display_name))]  # noqa: E712
+            .where(app_user.c.active == True, app_user.c.role != "swci_lead", or_(*conds)).order_by(app_user.c.display_name))]  # noqa: E712
         rank = {"risk_lead": 0, "stream_lead": 1}
         out.sort(key=lambda u: rank.get(u["stream_role"], 2))
         return out

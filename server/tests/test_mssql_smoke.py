@@ -30,7 +30,7 @@ GETS = [
     "/api/v1/risks?sort=-inherent_score", "/api/v1/risks?sort=residual_score", "/api/v1/risks?sort=accepted_until",
     "/api/v1/risks?score_min=12&likelihood=4,5", "/api/v1/risks?awaiting_approval=true", "/api/v1/risks?accepted_within=30",
     "/api/v1/risks?unscored=true", "/api/v1/me/work", "/api/v1/inbox", "/api/v1/inbox/count",
-    "/api/v1/teams/overview",
+    "/api/v1/teams/overview", "/api/v1/explorer", "/api/v1/tower", "/api/v1/team", "/api/v1/team?days=30", "/api/v1/scores", "/api/v1/scores?period=2026", "/api/v1/scores/mine", "/api/v1/admin/mail/log", "/api/v1/admin/mail/log?days=17&q=a&kind=work&status=sent", "/api/v1/admin/mail/log?since=2026-01-01&until=2026-12-31", "/api/v1/admin/mail/sample/work", "/api/v1/admin/notifications/settings", "/api/v1/initiatives/board", "/api/v1/work/mine", "/api/v1/work/overview", "/api/v1/work/items", "/api/v1/work/contacts",
     "/api/v1/risks?sort=team", "/api/v1/risks/key/RSK-000001",
 ]
 

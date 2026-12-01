@@ -1,5 +1,5 @@
 <script module lang="ts">
-  export interface ChartTheme { text: string; muted: string; grid: string; bg: string; accent: string; neutral: string; font: string }
+  export interface ChartTheme { text: string; muted: string; grid: string; bg: string; accent: string; neutral: string; font: string; edge: string }
 </script>
 
 <script lang="ts">
@@ -22,7 +22,7 @@
     const cs = getComputedStyle(document.documentElement);
     const v = (n: string) => cs.getPropertyValue(n).trim();
     return { text: v('--text-2'), muted: v('--text-4'), grid: v('--border-1'), bg: v('--bg-elev'),
-             accent: v('--accent-strong'), neutral: v('--chart-neutral'), font: v('--font-sans') };
+             accent: v('--accent-strong'), neutral: v('--chart-neutral'), font: v('--font-sans'), edge: v('--chart-edge') };
   }
 
   function render() {
@@ -30,8 +30,9 @@
     const t = tokens();
     const base: EChartsOption = {
       textStyle: { fontFamily: t.font, color: t.text, fontSize: 11 },
-      tooltip: { backgroundColor: t.bg, borderColor: t.grid, textStyle: { color: t.text, fontSize: 12 }, confine: true },
-      animationDuration: 350
+      tooltip: { backgroundColor: t.bg, borderColor: t.grid, borderWidth: 1, padding: [10, 14], textStyle: { color: t.text, fontSize: 12 }, confine: true,
+        extraCssText: 'border-radius:14px;box-shadow:0 18px 44px -12px rgba(10,12,22,.35)' },
+      animationDuration: 650, animationEasing: 'cubicOut'
     };
     const o = option(t);
     // Shallow merge, except tooltip so per-chart triggers keep the themed box.
@@ -50,7 +51,9 @@
 
   $effect(() => {
     // re-render on option change or theme flip
-    void option; void theme.effective;
+    void theme.effective;
+    // Built once here so that the data it reads is tracked; drawn after the theme has been applied.
+    if (el) option(tokens());
     queueMicrotask(render);
   });
 </script>

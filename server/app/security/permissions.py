@@ -3,8 +3,15 @@ from __future__ import annotations
 
 ROLE_ADMIN = "admin"
 ROLE_USER = "user"
-ROLES = (ROLE_ADMIN, ROLE_USER)
-ROLE_LABELS = {ROLE_ADMIN: "Admin", ROLE_USER: "User"}
+ROLE_SWCI = "swci_lead"              # sees only the work prioritised for their SWCIs (api/deps.py allow-list)
+ROLE_RISK_MEMBER = "risk_member"     # Risk team: same view as risk lead; assignee of initiatives
+ROLES = (ROLE_ADMIN, ROLE_USER, ROLE_SWCI, ROLE_RISK_MEMBER)
+ROLE_LABELS = {
+    ROLE_ADMIN: "Admin", ROLE_USER: "User", ROLE_SWCI: "SWCI lead", ROLE_RISK_MEMBER: "Risk team",
+}
+
+# Fixed permissions for Risk team (not editable in Users & access). Same working set as a User.
+DEFAULT_RISK_MEMBER_PERMISSIONS = frozenset({"risk.update", "risk.transition"})
 
 # key -> (group, label, description)
 CATALOG: dict[str, tuple[str, str, str]] = {

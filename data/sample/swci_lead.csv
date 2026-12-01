@@ -1,0 +1,22 @@
+﻿application_id,user_id,is_default,added_at,added_by
+16,e.novak,yes,2026-11-30 19:45:31,dev.admin
+16,r.fischer,no,2026-11-30 19:45:31,dev.admin
+17,e.novak,yes,2026-11-30 19:45:31,dev.admin
+17,s.okafor,no,2026-11-30 19:45:31,dev.admin
+18,e.novak,no,2026-11-30 19:45:31,dev.admin
+18,r.fischer,yes,2026-11-30 19:45:31,dev.admin
+19,r.fischer,yes,2026-11-30 19:45:31,dev.admin
+19,s.okafor,no,2026-11-30 19:45:31,dev.admin
+20,r.fischer,no,2026-11-30 19:45:31,dev.admin
+20,s.okafor,yes,2026-11-30 19:45:31,dev.admin
+21,e.novak,no,2026-12-01 06:48:02,dev.admin
+21,s.okafor,yes,2026-12-01 06:48:02,dev.admin
+22,a.silva,no,2026-12-01 11:02:13,dev.admin
+22,b.lee,no,2026-12-01 11:59:13,dev.admin
+22,d.ross,yes,2026-12-01 11:02:13,dev.admin
+23,a.silva,no,2026-12-01 11:02:13,dev.admin
+23,d.ross,yes,2026-12-01 11:02:13,dev.admin
+24,a.silva,yes,2026-12-01 11:02:13,dev.admin
+24,d.ross,no,2026-12-01 11:02:13,dev.admin
+25,a.silva,yes,2026-12-01 11:02:13,dev.admin
+25,d.ross,no,2026-12-01 11:02:13,dev.admin

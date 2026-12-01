@@ -13,6 +13,7 @@
   import { ROLE_LABEL } from '$lib/streams';
   import { askConfirm } from '$lib/confirm.svelte';
   import { toast } from '$lib/toast.svelte';
+  import { giveAccess, picked } from '$lib/access.svelte';
   import type { AppUser } from '$lib/types';
 
   interface Perm { key: string; group: string; label: string; description: string; admin_only: boolean }
@@ -34,17 +35,23 @@
   }
   $effect(() => { load(); });
 
+  let selected = $state<(string | number)[]>([]);
+  const choice = $derived((users ?? []).filter((u) => selected.includes(u.id) && u.active));
+  // Opens on streams, unless they are all SWCI leads.
+  const give = (l: AppUser[]) => giveAccess({ kind: l.every((u) => u.role === 'swci_lead') ? 'swci' : 'stream', people: l.filter((u) => u.active).map((u) => ({ user_id: u.user_id, display_name: u.display_name, email: u.email, level: u.role })), ondone: load });
   const me = $derived(session.me?.user_id?.toLowerCase());
   const counts = $derived({
     total: users?.length ?? 0,
     admins: users?.filter((u) => u.active && u.role === 'admin').length ?? 0,
     users: users?.filter((u) => u.active && u.role === 'user').length ?? 0,
+    swci: users?.filter((u) => u.active && u.role === 'swci_lead').length ?? 0,
+    riskMembers: users?.filter((u) => u.active && u.role === 'risk_member').length ?? 0,
     inactive: users?.filter((u) => !u.active).length ?? 0
   });
 
   const cols: GridColumn<AppUser>[] = [
     { key: 'display_name', label: 'Name', width: 200 },
-    { key: 'role', label: 'Access', width: 100, text: (u) => (u.role === 'admin' ? 'Admin' : 'User') },
+    { key: 'role', label: 'Access', width: 100, text: (u) => LEVEL[u.role] },
     { key: 'streams', label: 'Streams', width: 280, sortable: false,
       text: (u) => (u.streams ?? []).map((s) => `${s.name} (${ROLE_LABEL[s.role] ?? s.role})`).join(', ') },
     { key: 'user_id', label: 'Login', width: 150 },
@@ -55,8 +62,12 @@
     { key: 'actions', label: '', width: 280, sortable: false, filterable: false, text: () => '' }
   ];
 
+  const LEVEL: Record<string, string> = {
+    admin: 'Admin', user: 'User', swci_lead: 'SWCI lead', risk_member: 'Risk team',
+  };
+
   // ── add / edit ───────────────────────────────────────────────────────
-  let form = $state<null | { id?: number; version?: number; user_id: string; display_name: string; email: string; role: 'admin' | 'user' }>(null);
+  let form = $state<null | { id?: number; version?: number; user_id: string; display_name: string; email: string; role: AppUser['role'] }>(null);
   let errs = $state<Record<string, string>>({});
   let busy = $state(false);
   let keepAdding = $state(false);
@@ -84,7 +95,7 @@
     if (!newStream) return;
     const sid = Number(newStream);
     const name = teamOptions().find((o) => o.value === newStream)?.label ?? 'stream';
-    streamCall(() => api.post(`/api/v1/streams/${sid}/members`, { user_id: uid, role: newStreamRole }), `Added to ${name} as ${ROLE_LABEL[newStreamRole].toLowerCase()}`)
+    streamCall(() => api.post(`/api/v1/streams/${sid}/members`, { user_id: uid, role: form?.role === 'risk_member' ? 'member' : newStreamRole }), `Added to ${name} as ${ROLE_LABEL[form?.role === 'risk_member' ? 'member' : newStreamRole].toLowerCase()}`)
       .then(() => { newStream = null; newStreamRole = 'member'; });
   }
   async function save() {
@@ -98,14 +109,14 @@
       } else {
         const u = await api.post<AppUser>('/api/v1/admin/users', { user_id: form.user_id, display_name: form.display_name, email: form.email || null, role: form.role });
         let inStream = '';
-        if (newStream) {
+        if (newStream && form.role !== 'swci_lead') {
           try {
-            await api.post(`/api/v1/streams/${newStream}/members`, { user_id: u.user_id, role: newStreamRole });
-            inStream = ` · ${ROLE_LABEL[newStreamRole].toLowerCase()} in ${teamOptions().find((o) => o.value === newStream)?.label}`;
+            await api.post(`/api/v1/streams/${newStream}/members`, { user_id: u.user_id, role: form.role === 'risk_member' ? 'member' : newStreamRole });
+            inStream = ` · ${(form.role === 'risk_member' ? 'Member' : ROLE_LABEL[newStreamRole]).toLowerCase()} in ${teamOptions().find((o) => o.value === newStream)?.label}`;
             reloadMeta(); loadMyTeams();
           } catch (e) { toast(`User added, but not to the stream: ${(e as Error).message}`, 'error', 6000); }
         }
-        toast(`${u.display_name} can now sign in as ${u.role === 'admin' ? 'an Admin' : 'a User'}${inStream}`);
+        toast(`${u.display_name} can now sign in as ${u.role === 'admin' ? 'an Admin' : 'a ' + LEVEL[u.role]}${inStream}`);
         if (keepAdding) form = { user_id: '', display_name: '', email: '', role: form.role };
         else form = null;
       }
@@ -185,9 +196,11 @@
   <div class="card empty"><strong>Couldn't load users</strong>{error}</div>
 {:else}
   <div class="stats">
-    <div class="stat card"><span>People with access</span><b>{counts.admins + counts.users}</b></div>
+    <div class="stat card"><span>People with access</span><b>{counts.admins + counts.users + counts.swci + counts.riskMembers}</b></div>
     <div class="stat card"><span>Admins</span><b>{counts.admins}</b></div>
     <div class="stat card"><span>Users</span><b>{counts.users}</b></div>
+    <div class="stat card"><span>Risk team</span><b>{counts.riskMembers}</b></div>
+    <div class="stat card"><span>SWCI leads</span><b>{counts.swci}</b></div>
     <div class="stat card"><span>Deactivated</span><b>{counts.inactive}</b></div>
   </div>
 
@@ -213,19 +226,21 @@
       {#if !users}<div style="padding:14px">{#each Array(5) as _}<div class="skeleton" style="height:26px;margin-bottom:6px"></div>{/each}</div>
       {:else}
         <DataGrid rows={users} columns={cols} rowKey={(u) => u.id} onrowopen={startEdit} exportName="lego-users" storageKey="admin-users"
+          selectable bind:selected rowMenu={(u) => [...(u.active ? [{ label: 'Give access…', hint: selected.includes(u.id) && choice.length > 1 ? `${choice.length} people` : '', act: () => give(picked(u, users ?? [], selected, (x) => x.id)) }] : []), { label: 'Edit', hint: 'Enter', act: () => startEdit(u), sep: true }]}
           height="360px" rowClass={(u) => (u.active ? '' : 'inactive')}>
+          {#snippet toolbar()}{#if choice.length}<button class="btn sm" onclick={() => give(choice)}><Icon name="user" size={13} />Give access to {choice.length}</button>{/if}{/snippet}
           {#snippet cell(u: AppUser, c: GridColumn<AppUser>)}
             {#if c.key === 'display_name'}
               <span class="who"><span class="av" class:adm={u.role === 'admin'}>{u.display_name.slice(0, 1).toUpperCase()}</span>
                 <b>{u.display_name}</b>{#if u.user_id.toLowerCase() === me}<span class="chip">you</span>{/if}</span>
             {:else if c.key === 'user_id'}<span class="mono muted">{u.user_id}</span>
-            {:else if c.key === 'role'}<span class="role" class:adm={u.role === 'admin'}>{u.role === 'admin' ? 'Admin' : 'User'}</span>
+            {:else if c.key === 'role'}<span class="role" class:adm={u.role === 'admin'}>{LEVEL[u.role]}</span>
             {:else if c.key === 'streams'}
               <span class="strs">
                 {#each u.streams ?? [] as st (st.id)}
                   <a class="str r-{st.role}" href="/streams/{st.id}" style="--c:{st.color ?? '#9ca3af'}" title="{ROLE_LABEL[st.role]} in {st.name}">
                     {st.name}{#if st.role !== 'member'}<em>{st.role === 'stream_lead' ? 'Stream lead' : 'Risk lead'}</em>{/if}</a>
-                {:else}<span class="muted small">{u.role === 'admin' ? 'all streams' : 'no stream'}</span>{/each}
+                {:else}<span class="muted small">{u.role === 'admin' ? 'all streams' : u.role === 'swci_lead' ? 'own SWCIs only' : 'no stream'}</span>{/each}
               </span>
             {:else if c.key === 'active'}{#if u.active}<span class="chip ok">Active</span>{:else}<span class="chip">Deactivated</span>{/if}
             {:else if c.key === 'last_seen_at'}<span class="muted">{u.last_seen_at ? ago(u.last_seen_at) : 'never'}</span>
@@ -234,7 +249,7 @@
                 <button class="btn ghost sm" onclick={() => startEdit(u)}>Edit</button>
                 {#if u.user_id.toLowerCase() !== me}
                   {#if u.active}
-                    <button class="btn ghost sm" onclick={() => setRole(u, u.role === 'admin' ? 'user' : 'admin')}>{u.role === 'admin' ? 'Make User' : 'Make Admin'}</button>
+                    {#if u.role !== 'swci_lead' && u.role !== 'risk_member'}<button class="btn ghost sm" onclick={() => setRole(u, u.role === 'admin' ? 'user' : 'admin')}>{u.role === 'admin' ? 'Make User' : 'Make Admin'}</button>{/if}
                     <button class="btn ghost sm danger" onclick={() => setActive(u, false)}>Deactivate</button>
                   {:else}
                     <button class="btn ghost sm" onclick={() => setActive(u, true)}>Reactivate</button>
@@ -256,7 +271,7 @@
         <button class="btn ghost sm" onclick={resetDefaults}>Reset User role to defaults</button>
       </div>
       <div class="card-body">
-        <div class="rolecards">
+        <div class="rolecards three">
           {#each roles.roles as r (r.key)}
             <div class="rc" class:adm={r.key === 'admin'}>
               <div class="rch"><span class="role" class:adm={r.key === 'admin'}>{r.label}</span><span class="muted small">{r.users} active</span></div>
@@ -310,7 +325,7 @@
 {/if}
 
 {#if form}
-  <Modal title={form.id ? `Edit ${form.display_name}` : 'Add user'} onclose={() => (form = null)} width={500}>
+  <Modal title={form.id ? `Edit ${form.display_name}` : 'Add user'} onclose={() => (form = null)} width={620}>
     {#if !form.id}<p class="muted small">Give someone access to Lego. Use the login they sign in with (the same id your SSO sends).</p>{/if}
     <div class="form">
       {#if !form.id}
@@ -342,10 +357,14 @@
             <b>User</b><span>Works in their streams and on risks they're named on</span></button>
           <button type="button" class:on={form.role === 'admin'} onclick={() => (form!.role = 'admin')}>
             <b>Admin</b><span>Every stream, plus users, permissions and configuration</span></button>
+          <button type="button" class:on={form.role === 'risk_member'} onclick={() => (form!.role = 'risk_member')}>
+            <b>Risk team</b><span>In their streams: prioritise SWCI work, verify externally, complete assigned initiatives</span></button>
+          <button type="button" class:on={form.role === 'swci_lead'} onclick={() => (form!.role = 'swci_lead')}>
+            <b>SWCI lead</b><span>Only My work: what the risk team assigned to their SWCIs</span></button>
         </div>
         {#if errs.role}<span class="field-error">{errs.role}</span>{/if}
       </div>
-      <div class="field">Streams
+      {#if form.role !== 'swci_lead' || editing?.streams?.length}<div class="field">Streams
         {#if editing}
           <span class="hint">Changes apply straight away.{#if form.role === 'admin'} Admins see every stream anyway; a stream role still makes them a lead or approver there.{/if}</span>
           <div class="ust">
@@ -357,16 +376,18 @@
                   onchange={(v) => setStreamRole(editing.user_id, st.id, v, st.name)} /></div>
                 <button class="btn ghost sm danger" onclick={() => leaveStream(editing.user_id, st.id, st.name)} aria-label="Remove from {st.name}"><Icon name="x" size={13} /></button>
               </div>
-            {:else}<div class="muted small ur">Not in any stream — {form.role === 'admin' ? 'sees everything as an Admin' : 'only sees risks they are named on'}.</div>{/each}
+            {:else}<div class="muted small ur">Not in any stream — {form.role === 'admin' ? 'sees everything as an Admin' : form.role === 'risk_member' ? 'sees only what is shared, until you add them to one' : 'only sees risks they are named on'}.</div>{/each}
           </div>
         {/if}
+        {#if form.role !== 'swci_lead'}
         <div class="ur add">
           <div class="grow"><Select size="sm" bind:value={newStream} clearable placeholder={editing ? 'Add to a stream…' : 'Put in a stream (optional)…'}
             options={teamOptions().filter((o) => !editing?.streams?.some((s) => String(s.id) === o.value))} label="Stream" /></div>
-          <div class="rs"><Select size="sm" bind:value={newStreamRole} options={STREAM_ROLE_OPTS} label="Role in stream" /></div>
+          <div class="rs" class:hide={form.role === 'risk_member'}><Select size="sm" bind:value={newStreamRole} options={STREAM_ROLE_OPTS} label="Role in stream" /></div>
           {#if editing}<button class="btn sm" disabled={!newStream} onclick={() => joinStream(editing.user_id)}>Add</button>{/if}
         </div>
-      </div>
+        {/if}
+      </div>{/if}
     </div>
     {#snippet footer()}
       {#if !form!.id}<label class="row small" style="margin-right:auto"><input type="checkbox" bind:checked={keepAdding} />Add another after this</label>{/if}
@@ -377,6 +398,7 @@
 {/if}
 
 <style>
+  .hide { display: none; }
   .strs { display: inline-flex; gap: 4px; flex-wrap: nowrap; overflow: hidden; }
   .str { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 7px; border-radius: 999px; font-size: var(--text-sm); text-decoration: none; white-space: nowrap;
     color: color-mix(in srgb, var(--c) 75%, var(--text-1)); background: color-mix(in srgb, var(--c) 12%, transparent); }
@@ -393,11 +415,11 @@
   .ur i { width: 9px; height: 9px; border-radius: 50%; flex: none; }
   .ur .rs { width: 130px; flex: none; }
   .ur .grow { flex: 1; min-width: 0; }
-  .dir-note { padding: 12px 14px; margin-bottom: 12px; }
+  .dir-note { padding: 14px 18px; margin-bottom: 14px; }
   .dir-note p { margin: 4px 0 0; font-size: var(--text-md); color: var(--text-2); }
-  .dir-note.warn { border-color: color-mix(in srgb, var(--warning) 40%, var(--border-1)); background: var(--warning-soft); }
+  .dir-note.warn strong { color: var(--warning); }
   .dir-note code { font-size: var(--text-sm); }
-  .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
+  .stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
   .stat { padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; }
   .stat span { font-size: var(--text-sm); color: var(--text-3); text-transform: uppercase; letter-spacing: 0.04em; font-weight: 600; }
   .stat b { font-size: 22px; font-weight: 650; }
@@ -411,8 +433,7 @@
   :global(tr.inactive td) { opacity: 0.55; }
   .perms { margin-top: 12px; }
   .rolecards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
-  .rc { padding: 12px; border: 1px solid var(--border-1); border-radius: var(--radius-md); background: var(--bg-2); }
-  .rc.adm { border-color: var(--accent-glow); }
+  .rc { padding: 16px; border-radius: 16px; background: var(--wash-2); }
   .rch { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
   .rc p { margin: 0; }
   .matrix { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--text-md); }
@@ -431,10 +452,10 @@
   .switch input:disabled + .track { opacity: 0.5; }
   .switch input:focus-visible + .track { box-shadow: 0 0 0 3px var(--accent-glow); }
   .form { display: flex; flex-direction: column; gap: 12px; margin-top: 6px; }
-  .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px; }
-  .seg button { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--border-2); border-radius: var(--radius-md); background: var(--bg-1); color: var(--text-1); font: inherit; text-align: left; cursor: pointer; }
-  .seg button span { font-size: var(--text-sm); color: var(--text-3); font-weight: 400; }
-  .seg button.on { border-color: var(--accent-strong); background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent-strong); }
+  .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px; padding: 0 !important; background: none !important; box-shadow: none !important; }
+  .seg button { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; padding: 13px 15px !important; border: 0; border-radius: 16px !important; background: var(--wash-2); color: var(--text-1); font: inherit; text-align: left; cursor: pointer; } .seg button:hover { background: var(--wash); }
+  .seg button span { font-size: var(--text-sm); color: var(--text-3); font-weight: 400; line-height: 1.4; }
+  .seg button.on { background: var(--wash-2); box-shadow: inset 0 0 0 2px var(--mark) !important; }
   .empty { padding: 36px 16px; text-align: center; color: var(--text-3); }
   @media (max-width: 800px) { .stats { grid-template-columns: 1fr 1fr; } .rolecards, .seg { grid-template-columns: 1fr; } }
 </style>

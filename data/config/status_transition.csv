@@ -1,0 +1,14 @@
+﻿id,from_status,to_status,label,permission,requires_reason,requires_evidence,requires_approval,requires_expiry
+53,OPEN,IN_PROGRESS,Start remediation,,no,no,no,no
+54,OPEN,BLOCKED,Mark blocked,,yes,no,no,no
+55,OPEN,DEFERRED,Defer,risk.accept,yes,no,no,yes
+56,OPEN,RISK_ACCEPTED,Accept risk,risk.accept,yes,yes,yes,yes
+57,IN_PROGRESS,BLOCKED,Mark blocked,,yes,no,no,no
+58,IN_PROGRESS,PENDING_VALIDATION,Submit for validation,,no,yes,no,no
+59,IN_PROGRESS,RISK_ACCEPTED,Accept risk,risk.accept,yes,yes,yes,yes
+60,BLOCKED,IN_PROGRESS,Unblock,,no,no,no,no
+61,PENDING_VALIDATION,CLOSED,Validate & close,risk.close,no,yes,no,no
+62,PENDING_VALIDATION,IN_PROGRESS,Reject validation,,yes,no,no,no
+63,DEFERRED,OPEN,Resume,,yes,no,no,no
+64,RISK_ACCEPTED,OPEN,Reopen,,yes,no,no,no
+65,CLOSED,OPEN,Reopen,risk.close,yes,no,no,no

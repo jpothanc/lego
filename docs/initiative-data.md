@@ -1,0 +1,56 @@
+# Initiative data: dynamic schemas and templates (migration 0017)
+
+Each initiative (RHEL migration, AC15 remediation, …) can have its own columns
+and rows. No code or database change is needed per schema.
+
+- **Schema:** columns have a name, type (text, number, date, yes/no, choice,
+  multiple choice, link, person), required flag and choices. One column can be
+  the **unique ID** of a row.
+  - Every initiative holds its own copy (`initiative_schema`).
+  - Removing a column hides it and keeps its data.
+  - A type or choice change is checked against existing rows and refused if any
+    value wouldn't fit.
+- **Archive** (`DELETE /initiatives/{id}`): soft-delete — the initiative leaves
+  the board but keeps its rows and links. Risk leads and admins see **Archive**
+  on the board, and can **restore** or **delete forever** (`/restore`, `/purge`).
+  Permanent delete removes rows, columns and SWCI work for that initiative;
+  linked risks stay in the system.
+- **Clone** (`POST /initiatives/{id}/clone`): settings and columns, and with `with_data`
+  the rows you can see. Copied rows start as not prioritised; due dates are left empty, kept, or
+  moved a year (`due_dates`: none, keep, year). Never copies prioritised work, external checks or
+  linked risks, and the target date only if given.
+- **Clear data** (`GET`/`POST /initiatives/{id}/clear`): deletes all rows, or only the finished
+  ones. Columns, settings and assignees stay. Leads and admins only; a lead can't clear rows of
+  streams they don't lead. Needs the initiative's name and the number of rows shown, so nobody
+  deletes more than they saw. Each deleted row's values go to the audit log. Prioritised work under
+  way on a deleted row (here or when deleting single rows) is withdrawn and its leads are told.
+- **Templates** (`/initiatives/templates`): create, edit, clone, or save from an
+  initiative. Applying one copies its columns, so later template edits never
+  touch live data.
+- **Rows** (`initiative_item`): every row has a SWCI, required when adding, editing and
+  pasting (a blank or unknown one is that row's error; a blank cell keeps an existing row's).
+  Then your columns plus status (to do / in progress /
+  blocked / done), owner, due date and linked risk. Add one, edit
+  inline, bulk set or delete.
+- **Paste / upload:** paste from Excel or upload xlsx/csv (5,000 rows at a time).
+  Headers are matched to columns and every row is previewed before saving.
+  - With no schema yet, columns and types are proposed from the data.
+  - A repeated unique ID updates that row (or skips it, your choice).
+  - Blank cells never overwrite. Dates are read day first.
+- **Who:** admins, stream leads and risk leads create initiatives and define
+  schemas and templates. People with `risk.update` work on rows.
+- **Assignee:** a risk lead can assign the initiative to **Risk team** people
+  (access level). That person prioritises rows to SWCI leads, signs off their
+  reports, and marks the initiative **complete** only when every row is `done`
+  and no open SWCI work remains. Leads can reopen a completed initiative.
+- **Visibility:** a row belongs to its application's stream (or a chosen stream
+  if the application has none). People see their streams' rows and rows they own; admins see
+  all. Progress counts follow the same rule. An owner outside the stream can
+  update a row but not move or delete it. Schemas and templates themselves are
+  visible to everyone.
+- Unique IDs are unique across the whole initiative, so pasting one that exists
+  in a stream you can't see is reported as an error.
+
+Code: `services/initiative_data.py`, `lib/schema.ts`,
+`components/{InitiativeData,SchemaEditor,PasteWizard}.svelte`,
+`tests/test_initiative_data.py`.

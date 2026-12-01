@@ -1,4 +1,5 @@
 <script lang="ts">
+  import DatePicker from '$lib/components/DatePicker.svelte';
   // Personal workbench — everything assigned to you, with enough detail to manage it.
   import { api, ApiError } from '$lib/api';
   import Badge from '$lib/components/Badge.svelte';
@@ -436,8 +437,7 @@
                 <div>
                   <div class="lbl">Due date</div>
                   {#if can('risk.update')}
-                    <input type="date" value={r.due_date ?? ''} disabled={busyId === r.id}
-                      onchange={(e) => saveDue(r, (e.currentTarget as HTMLInputElement).value)} />
+                    <DatePicker size="sm" value={r.due_date ?? ''} disabled={busyId === r.id} label="Due date" onchange={(v) => saveDue(r, v)} />
                   {:else}{fmtDate(r.due_date)}{/if}
                 </div>
                 <div>

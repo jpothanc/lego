@@ -171,9 +171,10 @@ def _load_initiatives(conn: Connection) -> list[dict]:
     return [{
         "id": r["id"], "code": r["code"], "name": r["name"], "note": r["note"],
         "priority": int(r["priority"] or 2), "target_date": r["target_date"].isoformat() if r["target_date"] else None,
-        "color": r["color"], "active": bool(r["active"]), "sort_order": int(r["sort_order"] or 0),
+        "color": r["color"], "active": bool(r["active"]), "sort_order": int(r["sort_order"] or 0), "stream_id": r["stream_id"],
     } for r in conn.execute(
-        select(initiative).order_by(initiative.c.priority, initiative.c.sort_order, initiative.c.name)).mappings()]
+        select(initiative).where(initiative.c.archived_at.is_(None))
+        .order_by(initiative.c.priority, initiative.c.sort_order, initiative.c.name)).mappings()]
 
 
 def _load_lists(conn: Connection) -> dict:

@@ -117,6 +117,7 @@ class ApplicationIn(Body):
     criticality: Optional[str] = None
     lifecycle: Optional[str] = None
     stream_id: Optional[int] = None
+    crew: Optional[str] = None
     attributes: Optional[dict[str, Any]] = None
 
 
@@ -164,10 +165,18 @@ class InitiativeIn(Body):
     code: Optional[str] = None
     name: Optional[str] = None
     note: Optional[str] = None
+    links: Optional[list[EvidenceLinkIn]] = None  # labeled http(s) links
     priority: Optional[int] = Field(None, ge=1, le=4)
     target_date: Optional[date] = None
     color: Optional[str] = None
     active: Optional[bool] = None
+    stream_id: Optional[int] = None  # whose it is; null = shared by all streams (admins)
+    owners: Optional[list[str]] = None  # risk team members (multi)
+    owner: Optional[str] = None  # legacy single; mapped to owners
+    email: Optional[bool] = None  # email new assignees or not; as set in Administration if omitted
+    with_data: Optional[bool] = None  # clone: the rows too
+    due_dates: Optional[str] = None  # clone with rows: none | keep | year (a year later)
+    status: Optional[str] = None  # active | complete (prefer /complete and /reopen)
     sort_order: Optional[int] = None
 
 
@@ -238,6 +247,11 @@ class RolePermsIn(Body):
     permissions: list[str]
 
 
+class SettingsIn(Body):
+    values: dict
+    version: Optional[str] = None
+
+
 class NotifySettingsIn(Body):
     version: Optional[int] = None
     enabled: Optional[bool] = None
@@ -247,6 +261,22 @@ class NotifySettingsIn(Body):
     from_address: Optional[str] = None
     teams_enabled: Optional[bool] = None
     teams_webhook_url: Optional[str] = None
+    mail_initiative: Optional[bool] = None
+    mail_work: Optional[bool] = None
+    mail_reminders: Optional[bool] = None
+    remind_before: Optional[int] = None
+    remind_every: Optional[int] = None
+    remind_late_every: Optional[int] = None
+
+
+class ClearData(Body):
+    scope: str = "all"  # all | done
+    count: int
+    confirm: str  # the initiative's name
+
+
+class MailTest(Body):
+    to: str
 
 
 class NotifyRuleIn(Body):
@@ -326,6 +356,26 @@ class TeamMemberIn(Body):
     email: Optional[str] = None
 
 
+class AccessIn(Body):
+    user_id: str
+    role: str                            # stream: stream_lead | risk_lead | risk_team | member; SWCI: lead | delegate
+    display_name: Optional[str] = None   # adds the person when they are new to Lego
+    email: Optional[str] = None
+
+
+class AccessPerson(Body):
+    user_id: str
+    display_name: Optional[str] = None
+    email: Optional[str] = None
+
+
+class AccessBulkIn(Body):
+    kind: str                            # stream | swci
+    ids: list[int]
+    people: list[AccessPerson]
+    role: str
+
+
 class InboxRead(Body):
     ids: Optional[list[int]] = None
     risk_id: Optional[int] = None
@@ -333,3 +383,155 @@ class InboxRead(Body):
 
 class Decision(Body):
     note: Optional[str] = None
+
+
+class SchemaIn(Body):
+    """Columns of an initiative or template: {key?, label, type, required, options[], help, active}."""
+    columns: list[dict[str, Any]] = []
+    key_column: Optional[str] = None
+    template_name: Optional[str] = None
+    version: Optional[int] = None
+
+
+class TemplateIn(Body):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    columns: Optional[list[dict[str, Any]]] = None
+    key_column: Optional[str] = None
+    from_template: Optional[int] = Field(None, description="Clone this template")
+    from_initiative: Optional[int] = Field(None, description="Save this initiative's schema as a template")
+    version: Optional[int] = None
+
+
+class ItemIn(Body):
+    version: Optional[int] = None
+    status: Optional[str] = None
+    owner: Optional[str] = None
+    due_date: Optional[date] = None
+    application_id: Optional[int] = None
+    stream_id: Optional[int] = None
+    risk_key: Optional[str] = None
+    attributes: Optional[dict[str, Any]] = None
+
+
+class ItemsBulk(Body):
+    ids: list[int]
+    set: Optional[dict[str, Any]] = None
+    delete: bool = False
+
+
+class PasteIn(Body):
+    text: str
+    has_header: bool = True
+
+
+class ItemsImport(Body):
+    rows: list[list[str]]
+    mapping: list[str] = Field(..., description="One target per column: attr.<key>, a built-in, or '' to ignore")
+    existing: str = "update"
+    stream_id: Optional[int] = None
+    schema_version: int
+
+
+class ContactsIn(Body):
+    application_ids: list[int]
+    leads: Optional[list[str]] = None
+    mode: str = "replace"
+    default_lead: Optional[str] = None
+    email_group_id: Optional[int] = None
+    crew: Optional[str] = None
+
+
+class WorkEntry(Body):
+    kind: str
+    ref_id: int
+    due_date: Optional[date] = None      # overrides the date for this item
+    assignee: Optional[str] = None       # overrides the lead for this item
+
+
+class PrioritiseIn(Body):
+    entries: list[WorkEntry]
+    due_date: date
+    assignee: Optional[str] = Field(None, description="A SWCI lead of the application; the default lead if omitted")
+    email: Optional[bool] = Field(None, description="Email them or not; as set in Administration if omitted")
+    note: Optional[str] = None
+
+
+class WorkChange(Body):
+    version: int
+    assignee: Optional[str] = None
+    due_date: Optional[date] = None
+    note: Optional[str] = None
+
+
+class WorkReport(Body):
+    version: int
+    status: str
+    comment: Optional[str] = None
+
+
+class WorkSignOff(Body):
+    version: int
+    accept: bool
+    comment: Optional[str] = None
+
+
+class WorkAck(Body):
+    """SWCI lead: accept a new assignment, or send it back with a reason."""
+    version: int
+    accept: bool
+    comment: Optional[str] = None
+
+
+class WorkExternal(Body):
+    version: int
+    status: str  # open | closed
+    note: Optional[str] = None
+    comment: Optional[str] = None  # alias of note
+
+
+class WorkComplete(Body):
+    version: int
+    comment: Optional[str] = None
+
+
+class WorkWithdraw(Body):
+    version: int
+    comment: Optional[str] = None
+
+
+class WorkOrder(Body):
+    ids: list[int]
+
+
+class WorkEmail(Body):
+    ids: Optional[list[int]] = None
+    message: Optional[str] = None
+    confirm_recipients: Optional[list[str]] = Field(None, description="The addresses shown in the preview; sending refuses if they changed")
+
+
+class SwciIn(Body):
+    version: Optional[int] = None
+    swci: Optional[str] = None
+    name: Optional[str] = None
+    lead: Optional[str] = None
+    delegates: Optional[list[str]] = None
+    stream_id: Optional[int] = None
+    crew: Optional[str] = None
+    email_group_id: Optional[int] = None
+
+
+class SwciPaste(Body):
+    text: str
+    create_people: bool = False
+    commit: bool = False
+
+
+class ScoreNote(Body):
+    period: str
+    body: str
+
+
+class WorkAlert(Body):
+    application_ids: list[int]
+    message: Optional[str] = None

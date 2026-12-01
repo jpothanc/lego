@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { glide } from '$lib/glide';
+  import { risksOn } from '$lib/session.svelte';
   // Administration — everything here is data: changes apply to every screen
   // on the next request, with no schema change or redeploy.
   import { page } from '$app/state';
@@ -10,12 +12,15 @@
   import Select from '$lib/components/Select.svelte';
   import ValueListsAdmin from '$lib/components/ValueListsAdmin.svelte';
   import UsersAdmin from '$lib/components/UsersAdmin.svelte';
+  import SwciContacts from '$lib/components/SwciContacts.svelte';
   import TeamsAdmin from '$lib/components/TeamsAdmin.svelte';
   import ArchiveAdmin from '$lib/components/ArchiveAdmin.svelte';
   import AuditLog from '$lib/components/AuditLog.svelte';
   import NotificationsAdmin from '$lib/components/NotificationsAdmin.svelte';
   import EmailGroupsAdmin from '$lib/components/EmailGroupsAdmin.svelte';
   import DataGrid from '$lib/components/DataGrid.svelte';
+  import SettingsAdmin from '$lib/components/SettingsAdmin.svelte';
+  import EmailAdmin from '$lib/components/EmailAdmin.svelte';
   import type { GridColumn } from '$lib/grid';
   import type { Transition } from '$lib/types';
   import { can, reloadMeta, session } from '$lib/session.svelte';
@@ -23,12 +28,16 @@
   import type { DataType, FieldDef } from '$lib/types';
 
   const TABS = $derived([
-    ...(can('admin.meta') ? [['lists', 'Value lists'], ['fields', 'Custom fields'], ['lifecycle', 'Lifecycle'],
-      ['email-groups', 'Email groups'], ['notifications', 'Notifications']] : []),
-    ...(can('admin.users') ? [['users', 'Users & access'], ['teams', 'Streams']] : []),
-    ...(can('admin.archive') ? [['archive', 'Archive']] : []),
-    ...(can('admin.audit') ? [['audit', 'Audit log']] : [])
+    ...(!risksOn() && (can('application.write') || session.me?.leads_stream) ? [['swcis', 'SWCIs']] : []),
+    ...(can('admin.meta') ? [['lists', 'Value lists'], ...(risksOn() ? [['fields', 'Custom fields'], ['lifecycle', 'Lifecycle']] : []),
+      ['email', 'Email'], ['email-groups', 'Email groups'], ...(risksOn() ? [['notifications', 'Risk notifications']] : [])] : []),
+    ...(!risksOn() ? [] : can('application.write') ? [['swcis', 'SWCIs']] : []),
+    ...(can('admin.users') ? [['users', 'Users & access'], ['teams', 'Streams']] : session.me?.leads_stream && !risksOn() ? [['mystreams', 'My streams']] : []),
+    ...(can('admin.archive') && risksOn() ? [['archive', 'Archive']] : []),
+    ...(can('admin.audit') ? [['audit', 'Audit log']] : []),
+    ...(can('admin.meta') ? [['settings', 'Settings']] : [])
   ] as [string, string][]);
+  const TICON: Record<string, string> = { swcis: 'apps', lists: 'list', fields: 'columns', lifecycle: 'refresh', email: 'mail', 'email-groups': 'inbox', notifications: 'bell', users: 'user', teams: 'team', mystreams: 'team', archive: 'history', audit: 'shield', settings: 'settings' };
   const tab = $derived(page.url.searchParams.get('tab') || TABS[0]?.[0] || 'lists');
   const meta = $derived(session.meta!);
   const TYPES: DataType[] = ['text', 'number', 'date', 'boolean', 'dropdown', 'multiselect', 'url', 'user'];
@@ -109,17 +118,20 @@
 
 <div class="page">
   <div class="page-head">
-    <div><h1>Administration</h1><div class="sub">Configure what a risk is. Changes apply immediately everywhere, and are audited.</div></div>
+    <div><h1>Administration</h1><div class="sub">{risksOn() ? 'Configure what a risk is. Changes' : 'SWCIs, people and settings. Changes'} apply immediately everywhere, and are audited.</div></div>
   </div>
 
   {#if !TABS.length}
     <div class="card empty"><strong>Administrators only</strong>You need the admin role to change configuration.</div>
   {:else}
-    <div class="tabs">
-      {#each TABS as [k, l]}<button class:on={tab === k} onclick={() => goto('/admin?tab=' + k, { replaceState: true, noScroll: true })}>{l}</button>{/each}
+    <div class="tabs" use:glide>
+      {#each TABS as [k, l]}<button class:on={tab === k} onclick={() => goto(k === 'mystreams' ? '/streams' : '/admin?tab=' + k, { replaceState: true, noScroll: true })}><Icon name={TICON[k] ?? 'settings'} size={15} />{l}</button>{/each}
     </div>
 
-    {#if tab === 'audit' && can('admin.audit')}
+    {#if tab === 'swcis' && (can('application.write') || session.me?.leads_stream)}
+      <SwciContacts />
+
+    {:else if tab === 'audit' && can('admin.audit')}
       <AuditLog />
 
     {:else if tab === 'archive' && can('admin.archive')}
@@ -131,8 +143,13 @@
     {:else if tab === 'users' && can('admin.users')}
       <UsersAdmin />
 
-    {:else if tab === 'lists'}
+    {:else if tab === 'lists' && can('admin.meta')}
       <ValueListsAdmin />
+
+    {:else if tab === 'settings' && can('admin.meta')}
+  <SettingsAdmin />
+{:else if tab === 'email' && can('admin.meta')}
+      <EmailAdmin />
 
     {:else if tab === 'email-groups' && can('admin.meta')}
       <EmailGroupsAdmin />

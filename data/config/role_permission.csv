@@ -1,0 +1,5 @@
+﻿role,permission
+user,risk.archive
+user,risk.create
+user,risk.transition
+user,risk.update

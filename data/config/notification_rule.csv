@@ -1,0 +1,4 @@
+﻿id,rule_key,name,kind,days,min_days_overdue,channels,recipients,also_notify,email_groups,severities,categories,cooldown_days,sort_order,active,created_at,created_by,updated_at,updated_by,version
+13,due_soon_7,Due within 7 days,due_within,7,,"[""email""]","[""remediation_owner"", ""risk_owner""]",[],[],[],[],3,10,yes,2026-11-30 19:45:30,system.seed,2026-11-30 19:45:30,system.seed,1
+14,overdue_daily,Overdue,overdue,,,"[""email"", ""teams""]","[""remediation_owner"", ""risk_owner""]",[],[],[],[],1,20,yes,2026-11-30 19:45:30,system.seed,2026-11-30 19:45:30,system.seed,1
+15,overdue_escalate_7,Overdue 7+ days (escalate),overdue,,7,"[""email"", ""teams""]","[""remediation_owner"", ""risk_owner"", ""application_owner""]",[],[],[],[],7,30,yes,2026-11-30 19:45:30,system.seed,2026-11-30 19:45:30,system.seed,1

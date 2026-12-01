@@ -3,6 +3,7 @@
 </script>
 
 <script lang="ts">
+  import DatePicker from './DatePicker.svelte';
   // In-place grid editor. Pickers open immediately and save on choice;
   // text saves on Enter or blur; Escape cancels.
   import { onMount } from 'svelte';
@@ -19,7 +20,6 @@
   onMount(() => {
     el?.focus();
     if (kind === 'text') el?.select();
-    try { if (kind === 'date') (el as any)?.showPicker?.(); } catch { /* needs a user gesture in some browsers */ }
   });
 
   function finish(v: any) {
@@ -49,7 +49,7 @@
     <label class="b"><input bind:this={el} type="checkbox" bind:checked={draft} onchange={commit} onblur={cancel} onkeydown={keys} />
       {draft ? 'Yes' : 'No'}</label>
   {:else if kind === 'date'}
-    <input bind:this={el} type="date" bind:value={draft} onchange={commit} onblur={commit} onkeydown={keys} />
+    <DatePicker size="sm" value={String(draft || '')} autoOpen onchange={(v) => finish(v)} onclose={(changed) => { if (!changed) cancel(); }} />
   {:else}
     <input bind:this={el} type={kind === 'number' ? 'number' : 'text'} step="any" bind:value={draft}
       onblur={commit} onkeydown={keys} />

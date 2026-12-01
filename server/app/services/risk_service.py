@@ -834,6 +834,9 @@ class RiskService:
                 select(risk_evidence.c.storage_key).where(
                     risk_evidence.c.risk_id == risk_id,
                     risk_evidence.c.storage_key.is_not(None))).all() if r[0]]
+            from app.db.tables import risk_evidence_file
+            conn.execute(delete(risk_evidence_file).where(risk_evidence_file.c.evidence_id.in_(
+                select(risk_evidence.c.id).where(risk_evidence.c.risk_id == risk_id))))
             for tbl in (risk_evidence, risk_comment, risk_tag, risk_initiative, risk_application, risk_approval,
                         risk_follow, risk_snapshot, inbox_item, notification_delivery):
                 conn.execute(delete(tbl).where(tbl.c.risk_id == risk_id))

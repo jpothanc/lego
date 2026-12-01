@@ -15,6 +15,7 @@ from app.db.engine import Database
 from app.db.tables import (application, application_access, risk, risk_application, risk_approval, risk_initiative,
                            risk_tag, tag, team_member)
 from app.security.principal import Principal
+from app.services import streams
 from app.services.meta_service import Lookups
 
 LIST_KEYS = ("status", "severity", "category", "application_id", "tag", "initiative", "region", "business_area", "team",
@@ -133,7 +134,9 @@ def scope_condition(p: Principal):
         return None
     uid = p.user_id
     lid = uid.lower()
-    my_streams = select(team_member.c.team_id).where(team_member.c.user_id == lid)
+    if p.stream is not None:        # one stream selected: that one only
+        return risk.c.assigned_team_id.in_(streams.mine(p))
+    my_streams = streams.mine(p)
     visible = union(
         select(risk.c.id).where(risk.c.assigned_team_id.in_(my_streams)),
         select(risk.c.id).where(risk.c.risk_owner == uid),
