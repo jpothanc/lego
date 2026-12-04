@@ -9,6 +9,7 @@
   import DataGrid from '$lib/components/DataGrid.svelte';
   import FilterMenu from '$lib/components/FilterMenu.svelte';
   import PrioritiseAll from '$lib/components/PrioritiseAll.svelte';
+  import MyInitiatives from '$lib/components/MyInitiatives.svelte';
   import Kpi from '$lib/components/Kpi.svelte';
   import Icon from '$lib/components/Icon.svelte';
   import Select from '$lib/components/Select.svelte';
@@ -21,9 +22,9 @@
   import { fmtDate } from '$lib/format';
   import type { GridColumn } from '$lib/grid';
   import { can, personName, risksOn, session, teamOf } from '$lib/session.svelte';
-  import { REPORTED, stage, WORK, type AppRow, type WorkItem } from '$lib/work';
+  import { REPORTED, stage, WORK, type AppRow, type IniRow, type WorkItem } from '$lib/work';
 
-  type O = { items: AppRow[]; can_manage_any: boolean; leads_any: boolean };
+  type O = { items: AppRow[]; can_manage_any: boolean; leads_any: boolean; initiatives?: IniRow[] };
   const OV = '/api/v1/work/overview', OPEN = '/api/v1/work/items?done=false', ALL = '/api/v1/work/items';
   let o = $state.raw<O | null>(api.last<O>(OV));
   let all = $state.raw<WorkItem[] | null>(null);
@@ -45,17 +46,33 @@
   }
   $effect(() => { if (session.me) load(); });
 
+  // Mine: the initiatives a risk lead assigned to the caller. Team: everything of their streams, to help out or stand in.
+  const SCOPE = 'lego.work.scope';
+  const hasMine = $derived(!!o?.initiatives?.some((i) => i.mine));
+  let scopePick = $state<string | null>((() => { try { return localStorage.getItem(SCOPE); } catch { return null; } })());
+  const mineOnly = $derived(hasMine && scopePick !== 'team');
+  function setScope(s: 'mine' | 'team') { scopePick = s; try { localStorage.setItem(SCOPE, s); } catch { /* storage blocked */ } }
+  const inis = $derived((o?.initiatives ?? []).filter((i) => (mineOnly ? i.mine : true) && (!streams.length || i.stream_id === null || streams.includes(String(i.stream_id)))));
+  const owners = $derived(Object.fromEntries((o?.initiatives ?? []).map((i) => [i.id, i.owners])));
+  const showInis = $derived(!!o && (hasMine || o.can_manage_any));
+
   const tabs = $derived(!o ? [] : [
+    ...(showInis ? [['inis', mineOnly ? 'My initiatives' : 'Initiatives', 'target']] : []),
     ['apps', 'Applications', 'apps'], ...(o.can_manage_any ? [['todo', 'To prioritise', 'flag']] : []), ['list', 'Prioritised', 'list'], ['progress', 'Progress', 'columns'],
     // SWCI contacts live under Administration when the risk register is off.
     ...(risksOn() ? [['contacts', 'SWCIs', 'team']] : []),
   ] as string[][]);
   // 'mine' was a tab of its own; old links still work.
   const asked = $derived(page.url.searchParams.get('tab') ?? '');
-  const tab = $derived((['progress', 'apps', 'contacts', 'list', 'todo'].includes(asked) ? asked : asked === 'mine' || (o && !o.can_manage_any) ? 'list' : 'apps'));
+  const tab = $derived((['progress', 'apps', 'contacts', 'list', 'todo'].includes(asked) || (asked === 'inis' && showInis) ? asked
+    : hasMine ? 'inis' : asked === 'mine' || (o && !o.can_manage_any) ? 'list' : 'apps'));
+  // From an initiative: prioritise it, or see its items on one status.
+  const iniAsked = $derived(Number(page.url.searchParams.get('ini')) || null);
+  const kindAsked = $derived(page.url.searchParams.get('show') ?? 'open');
+  const iniName = $derived((o?.initiatives ?? []).find((i) => i.id === iniAsked)?.name);
   const needItems = $derived(!!o && (tab === 'list' || tab === 'progress'));
   $effect(() => { if (needItems && !untrack(() => all)) loadItems(); });
-  const setTab = (t: string) => goto('/work?tab=' + t, { replaceState: true, noScroll: true, keepFocus: true });
+  const setTab = (t: string, more = '') => goto('/work?tab=' + t + more, { replaceState: !more, noScroll: true, keepFocus: true });
 
   // Ownership filters shared by Applications and Progress.
   let crews = $state<string[]>([]);
@@ -64,7 +81,7 @@
   const streamOpts = $derived([...new Set((o?.items ?? []).map((a) => a.stream_id).filter((x) => x !== null))].map((x) => ({ value: String(x), label: teamOf(x)?.name ?? '?' })));
   const fits = (crew: string | null, stream: number | null) => (!crews.length || crews.includes(crew ?? '')) && (!streams.length || streams.includes(String(stream)));
   const apps = $derived((o?.items ?? []).filter((a) => fits(a.crew, a.stream_id)));
-  const items = $derived((all ?? []).filter((w) => fits(w.application.crew, w.stream_id)));
+  const items = $derived((all ?? []).filter((w) => fits(w.application.crew, w.stream_id) && (!mineOnly || w.mine)));
 
   let show = $state<string | null>(null);
   const SHOW = [{ value: 'open', label: 'Not finished' }, { value: 'sign', label: 'Awaiting sign-off' }, { value: 'blocked', label: 'Blocked' }, { value: 'late', label: 'Overdue' }, { value: 'done', label: 'Done, signed off' }];
@@ -74,9 +91,9 @@
   };
   const n = (k: string) => items.filter(test[k]).length;
   // From the overview, so the tabs don't need the items.
-  const prioritised = $derived(apps.reduce((x, a) => x + a.open, 0));
-  const toSign = $derived(apps.reduce((x, a) => x + a.signoff, 0));
-  const todo = $derived(apps.reduce((x, a) => x + (a.can_manage ? a.todo : 0), 0));
+  const prioritised = $derived(mineOnly ? inis.reduce((x, i) => x + i.to_accept + i.in_progress + i.blocked + i.to_sign, 0) : apps.reduce((x, a) => x + a.open, 0));
+  const toSign = $derived(mineOnly ? inis.reduce((x, i) => x + i.to_sign, 0) : apps.reduce((x, a) => x + a.signoff, 0));
+  const todo = $derived(mineOnly ? inis.reduce((x, i) => x + i.todo, 0) : apps.reduce((x, a) => x + (a.can_manage ? a.todo : 0), 0));
   const iLead = $derived(new Set((o?.items ?? []).filter((a) => a.i_lead).map((a) => a.id)));
   const progress = $derived(items.filter((w) => !show || test[show](w)));
 
@@ -124,8 +141,12 @@
 <div class="page">
   <div class="page-head">
     <div><h1>Priorities</h1><div class="sub">Risk leads choose what each SWCI works on next and by when; SWCI leads report back; risk leads sign off</div></div>
-    {#if (tab === 'apps' || tab === 'progress' || tab === 'list' || tab === 'todo') && o}
+    {#if (tab === 'apps' || tab === 'progress' || tab === 'list' || tab === 'todo' || tab === 'inis') && o}
       <div class="row">
+        {#if hasMine && tab !== 'apps'}<div class="seg" role="group" aria-label="Whose initiatives">
+          <button class:on={mineOnly} aria-pressed={mineOnly} title="Only the initiatives assigned to you" onclick={() => setScope('mine')}>Mine</button>
+          <button class:on={!mineOnly} aria-pressed={!mineOnly} title="Every initiative of your streams: to help out or stand in for someone" onclick={() => setScope('team')}>Team</button>
+        </div>{/if}
         {#if streamOpts.length > 1}<FilterMenu label="Stream" selected={streams} onchange={(v) => (streams = v)} options={streamOpts} />{/if}
         {#if crewOpts.length}<FilterMenu label="Crew" selected={crews} onchange={(v) => (crews = v)} options={crewOpts} />{/if}
         {#if crews.length || streams.length}<button class="btn ghost sm" onclick={() => { crews = []; streams = []; }}>Clear</button>{/if}
@@ -138,11 +159,13 @@
   {:else}
     <div class="tabs" use:glide>{#each tabs as [k, l, icon]}<button class:on={tab === k} onclick={() => setTab(k)}><Icon name={icon} size={15} />{l}{#if k === 'todo' && todo}<em>{todo}</em>{/if}{#if k === 'list' && prioritised}<em>{prioritised}</em>{/if}{#if k === 'progress' && toSign}<em>{toSign} to sign off</em>{/if}</button>{/each}</div>
 
-    {#if tab === 'todo'}
-      <PrioritiseAll {apps} onchanged={load} />
+    {#if tab === 'inis'}
+      <MyInitiatives rows={inis} team={!mineOnly} onprioritise={(id) => setTab('todo', '&ini=' + id)} onshow={(id, k) => setTab('list', `&ini=${id}&show=${k}`)} />
+    {:else if tab === 'todo'}
+      {#key `${mineOnly}:${iniAsked}`}<PrioritiseAll {apps} onchanged={load} mine={mineOnly} pick={iniAsked} {owners} />{/key}
     {:else if needItems && !all}<div class="skeleton" style="height:300px"></div>
     {:else if tab === 'list'}
-      <div class="card"><WorkList {items} mine={(w) => iLead.has(w.application.id)} height="max(260px, calc(100vh - 372px))" onopen={(id) => (openId = id)} /></div>
+      {#key `${iniAsked}:${kindAsked}`}<div class="card"><WorkList {items} mine={(w) => iLead.has(w.application.id)} start={kindAsked} startInis={iniName ? [iniName] : []} none={mineOnly ? 'Nothing prioritised in your initiatives yet.' : undefined} height="max(260px, calc(100vh - 372px))" onopen={(id) => (openId = id)} /></div>{/key}
     {:else if tab === 'apps'}
       <div class="card">
         <DataGrid rows={apps} columns={appCols} rowKey={(a) => a.id} selectable={o.can_manage_any} bind:selected={sel} onrowopen={(a) => goto('/work/' + a.id)} rowMenu={appMenu} storageKey="work-apps" exportName="lego-priorities-by-application" height="calc(100vh - 290px)">

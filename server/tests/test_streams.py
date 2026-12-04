@@ -133,3 +133,29 @@ def test_users_and_access_shows_stream_roles(client):
     assert users["o.ther"]["streams"][0]["name"] == "Cash Equities" and users["dev.admin"]["streams"] == []
     roles = client.get("/api/v1/admin/roles").json()
     assert [r["key"] for r in roles["stream_roles"]] == ["stream_lead", "risk_lead", "member"]
+
+
+def test_choosing_a_stream_shows_only_its_people(client):
+    """With a stream chosen in the header, Users & access and View as list only the people who work in it."""
+    at, ce, app_at, app_ce = _setup(client)
+    client.post("/api/v1/admin/users", json={"user_id": "l.ead", "display_name": "L", "role": "swci_lead"})
+    v = client.get("/api/v1/applications/%d" % app_at["id"]).json()["version"]
+    r = client.patch("/api/v1/work/swcis/%d" % app_at["id"], json={"version": v, "lead": "l.ead"})
+    assert r.status_code == 200, r.text
+    pick = {"X-Stream": str(at["id"])}
+    users = {u["user_id"] for u in client.get("/api/v1/admin/users", headers=pick).json()["items"]}
+    assert users == {"s.lead", "r.lead", "m.ember", "l.ead"}
+    seen = {u["user_id"] for u in client.get("/api/v1/me", headers=pick).json()["view_as"]}
+    assert seen == users | {"dev.admin"}          # the caller stays, so the switch still says who they are
+    everyone = {u["user_id"] for u in client.get("/api/v1/admin/users").json()["items"]}
+    assert {"o.ther", "dev.admin"} <= everyone and {u["user_id"] for u in client.get("/api/v1/me").json()["view_as"]} >= everyone
+
+
+def test_view_as_in_a_stream_keeps_the_way_back_and_ignores_unknown_streams(client):
+    at, ce, app_at, app_ce = _setup(client)
+    # Looking as a member of the stream: still only its people, and dev.admin to get back.
+    seen = {u["user_id"] for u in client.get("/api/v1/me", headers={**MEM, "X-Stream": str(at["id"])}).json()["view_as"]}
+    assert seen == {"s.lead", "r.lead", "m.ember", "dev.admin"}
+    # A stream that does not exist narrows nothing.
+    everyone = {u["user_id"] for u in client.get("/api/v1/me").json()["view_as"]}
+    assert {u["user_id"] for u in client.get("/api/v1/me", headers={"X-Stream": "999999"}).json()["view_as"]} == everyone

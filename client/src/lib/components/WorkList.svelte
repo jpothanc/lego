@@ -9,8 +9,8 @@
   import { personName, session } from '$lib/session.svelte';
   import { isoIn, REPORTED, type WorkItem } from '$lib/work';
 
-  let { items, one = false, mine, height, onopen, lead: before, none = 'Nothing is prioritised yet.', start = 'open' }:
-    { items: WorkItem[]; one?: boolean; mine?: (w: WorkItem) => boolean; height: string; onopen: (id: number) => void; lead?: Snippet<[WorkItem]>; none?: string; start?: string } = $props();
+  let { items, one = false, mine, height, onopen, lead: before, none = 'Nothing is prioritised yet.', start = 'open', startInis = [] }:
+    { items: WorkItem[]; one?: boolean; mine?: (w: WorkItem) => boolean; height: string; onopen: (id: number) => void; lead?: Snippet<[WorkItem]>; none?: string; start?: string; startInis?: string[] } = $props();
 
   const today = isoIn(0);
   const week = isoIn((7 - new Date().getDay()) % 7);
@@ -33,7 +33,8 @@
   let kind = $state(KINDS.some((x) => x.k === start) ? start : 'open');
   let q = $state('');
   let swcis = $state<string[]>([]);
-  let inis = $state<string[]>([]);
+  // svelte-ignore state_referenced_locally
+  let inis = $state<string[]>(startInis);
   let leads = $state<string[]>([]);
   let whose = $state<'' | 'mine' | 'by'>('');
   const swciOpts = $derived([...new Map(items.map((w) => [String(w.application.id), `${w.application.swci} ${w.application.name}`]))].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label)));

@@ -13,7 +13,9 @@
     // Risk team and risk lead share the same home.
     const home = u.role === 'swci_lead' ? '/my'
       : u.role === 'risk_member' || u.role === 'risk_lead' || u.role === 'stream_lead' ? '/' : '/';
-    setViewAs(u.is_default ? null : u.user_id, home);
+    // Stay in the chosen stream when the person works in it (admins see every stream).
+    const s = session.me?.streams?.find((x) => x.id === session.me?.stream)?.name;
+    setViewAs(u.is_default ? null : u.user_id, home, !!s && (u.role === 'admin' || !!u.streams?.includes(s)));
   }
 </script>
 

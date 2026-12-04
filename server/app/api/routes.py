@@ -35,7 +35,7 @@ def me(svc: Services = Depends(services), p: Principal = Depends(principal)):
         mine = [] if p.is_swci_lead else streams.choices(conn, p)
     return {"streams": mine, "stream": p.stream if any(x["id"] == p.stream for x in mine) else None,
             "sees_all_streams": p.can("risk.read_all") or p.can("admin.meta"),
-            "view_as": svc.users.view_as(), "features": svc.settings.features.model_dump(), **svc.prio.roles(p), "can_rank": svc.scores.can_rank(p), "mail": svc.mailer.flags(),
+            "view_as": svc.users.view_as(p), "features": svc.settings.features.model_dump(), **svc.prio.roles(p), "can_rank": svc.scores.can_rank(p), "mail": svc.mailer.flags(),
             "user_id": p.user_id, "display_name": p.display_name, "roles": list(p.roles),
             "role": p.roles[0] if p.roles else None, "permissions": sorted(p.permissions)}
 

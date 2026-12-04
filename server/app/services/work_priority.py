@@ -545,7 +545,59 @@ class WorkPriorities:
                               "verify": int(x["verify"] or 0) if x else 0,
                               "blocked": int(x["blocked"] or 0) if x else 0, "overdue": int(x["overdue"] or 0) if x else 0,
                               "done": int(done.get(a["id"], 0)), "next_due": x["next"].isoformat() if x and x["next"] else None})
-            return {"items": items, "can_manage_any": admin or bool(led) or bool(team), "leads_any": bool(mine)}
+            return {"items": items, "can_manage_any": admin or bool(led) or bool(team), "leads_any": bool(mine),
+                    "initiatives": self._initiatives(conn, p, va, vi)}
+
+    def _initiatives(self, conn, p: Principal, va, vi) -> list[dict]:
+        """Each open initiative the caller may see, with whose it is and where its work stands: what is still to
+        prioritise, what the SWCI leads have yet to accept, are doing, are stuck on or have finished."""
+        q = select(initiative.c.id, initiative.c.name, initiative.c.color, initiative.c.stream_id, initiative.c.target_date).where(
+            initiative.c.active == True, initiative.c.archived_at.is_(None)).order_by(initiative.c.priority, initiative.c.name)  # noqa: E712
+        inis = conn.execute(q if vi is None else q.where(vi)).mappings().all()
+        if not inis:
+            return []
+        ids = [i["id"] for i in inis]
+        owners: dict[int, list] = {}
+        for i, u in conn.execute(select(initiative_owner.c.initiative_id, initiative_owner.c.user_id).where(
+                initiative_owner.c.initiative_id.in_(ids)).order_by(initiative_owner.c.user_id)):
+            owners.setdefault(i, []).append(u)
+        me = p.user_id.lower()
+
+        def cnt(cond):
+            return func.sum(case((cond, 1), else_=0))
+        # SQL Server allows no subquery inside an aggregate, so the open work is joined, not asked with EXISTS.
+        given = wp.alias("given")
+        rows_of = initiative_item.join(application, application.c.id == initiative_item.c.application_id).outerjoin(given, and_(
+            given.c.kind == "item", given.c.state == "open", given.c.ref_id == initiative_item.c.id,
+            given.c.application_id == initiative_item.c.application_id))
+        free = given.c.id.is_(None)
+        base = [initiative_item.c.initiative_id.in_(ids), initiative_item.c.status != "done"] + ([] if va is None else [va])
+        rows = {r[0]: r for r in conn.execute(select(
+            initiative_item.c.initiative_id, func.count(func.distinct(initiative_item.c.application_id)),
+            cnt(free), cnt(and_(free, initiative_item.c.due_date < today()))).select_from(rows_of).where(*base)
+            .group_by(initiative_item.c.initiative_id))}
+        t0, waiting = today(), REPORTED + ("verify",)
+        recent = and_(wp.c.state == "done", wp.c.signed_at >= utcnow() - timedelta(days=DONE_DAYS))
+        wq = (select(initiative_item.c.initiative_id, cnt(and_(wp.c.state == "open", wp.c.status == "assigned")),
+                     cnt(and_(wp.c.state == "open", wp.c.status == "in_progress")), cnt(and_(wp.c.state == "open", wp.c.status == "blocked")),
+                     cnt(and_(wp.c.state == "open", wp.c.status.in_(waiting))),
+                     cnt(and_(wp.c.state == "open", wp.c.due_date < t0, wp.c.status.notin_(waiting))), cnt(recent),
+                     func.min(case((wp.c.state == "open", wp.c.due_date)))).select_from(
+            wp.join(initiative_item, and_(wp.c.kind == "item", initiative_item.c.id == wp.c.ref_id))
+            .join(application, application.c.id == wp.c.application_id))
+            .where(initiative_item.c.initiative_id.in_(ids), or_(wp.c.state == "open", recent)).group_by(initiative_item.c.initiative_id))
+        work = {r[0]: r for r in conn.execute(wq if va is None else wq.where(va))}
+        out = []
+        for i in inis:
+            r, w = rows.get(i["id"]), work.get(i["id"])
+            n = lambda x, k: int(x[k] or 0) if x else 0  # noqa: E731
+            out.append({"id": i["id"], "name": i["name"], "color": i["color"], "stream_id": i["stream_id"],
+                        "target_date": i["target_date"].isoformat() if i["target_date"] else None,
+                        "owners": owners.get(i["id"], []), "mine": any(u.lower() == me for u in owners.get(i["id"], [])),
+                        "swcis": n(r, 1), "todo": n(r, 2), "todo_late": n(r, 3),
+                        "to_accept": n(w, 1), "in_progress": n(w, 2), "blocked": n(w, 3), "to_sign": n(w, 4),
+                        "overdue": n(w, 5), "done": n(w, 6), "next_due": w[7].isoformat() if w and w[7] else None})
+        return out
 
     def _out(self, conn, p: Principal, rows, *, detail: bool = False) -> list[dict]:
         rows = [dict(r) for r in rows]
@@ -589,6 +641,9 @@ class WorkPriorities:
                 "external_checked_by": (e or {}).get("external_checked_by"),
                 "external_note": (e or {}).get("external_note"),
                 "can_manage": manage,
+                # The caller's own: on an initiative they are assigned, or a risk they gave out themselves.
+                "initiative_id": (e or {}).get("initiative_id"),
+                "mine": ext.get(r["ref_id"], {}).get("initiative_id") in owned if r["kind"] == "item" else (r["assigned_by"] or "").lower() == p.user_id.lower(),
                 "can_report": r["state"] == "open" and r["status"] != "verify" and (swci or lead),
                 # Newly prioritised: only that SWCI's leads accept or send back — not the Risk team.
                 "can_ack": r["state"] == "open" and r["status"] == "assigned" and swci,

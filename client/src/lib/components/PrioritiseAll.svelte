@@ -12,14 +12,18 @@
   import { personName, session } from '$lib/session.svelte';
   import type { AppRow } from '$lib/work';
 
-  let { apps, onchanged }: { apps: AppRow[]; onchanged: () => void } = $props();
+  // mine: only the initiatives assigned to the caller. owners: whose each initiative is, shown in the team view.
+  let { apps, onchanged, mine = false, pick = null, owners = {} }:
+    { apps: AppRow[]; onchanged: () => void; mine?: boolean; pick?: number | null; owners?: Record<number, string[]> } = $props();
   let d = $state.raw<Rows | null>(lastRows('todo'));
   let error = $state('');
   // Opens on the first initiative that has something to prioritise.
-  let fresh = true;
+  // svelte-ignore state_referenced_locally
+  let fresh = pick === null;
   async function load() { try { d = await rowsOf('todo'); error = ''; if (fresh && !ini) { fresh = false; ini = inis[0]?.id ?? null; } } catch (e) { error = (e as Error).message; } }
   $effect(() => { load(); });
-  let ini = $state<number | null>(null);
+  // svelte-ignore state_referenced_locally
+  let ini = $state<number | null>(pick);
   let app = $state<number | null>(null);
   let findI = $state('');
   let findA = $state('');
@@ -27,7 +31,8 @@
   let capA = $state(STEP);
   const known = $derived(new Map(apps.map((a) => [a.id, a])));       // the page's stream and crew filters
   const lead = (r: Row) => d!.leads[r.application.id]?.find((l) => l.is_default && l.active)?.user_id ?? '';
-  const mineToGive = $derived((d?.items ?? []).filter((r) => r.can_manage && known.has(r.application.id)));
+  const mineToGive = $derived((d?.items ?? []).filter((r) => r.can_manage && known.has(r.application.id) && (!mine || r.mine)));
+  const ownerOf = (id: number) => (owners[id] ?? []).map((u) => personName(u).split(' ')[0]).join(', ');
   const todo = $derived(mineToGive.filter((r) => r.stage === 'unprioritised'));
   const words = (x: string) => x.trim().toLowerCase().split(/\s+/).filter(Boolean);
 
@@ -92,8 +97,8 @@
     <nav aria-label="Initiative"><h4><i>1</i>Initiative</h4>
       {#if inis.length > 8 || findI}<div class="find"><SearchBox size="sm" bind:value={findI} placeholder="Find an initiative…" ariaLabel="Find an initiative" /></div>{/if}
       <div class="ls"><button class:on={ini === null} aria-pressed={ini === null} onclick={() => pickIni(null)}><span>All initiatives</span><b>{todo.length}</b></button>
-        {#each inis as x (x.id)}<button class:on={ini === x.id} aria-pressed={ini === x.id} title="{x.name}: {x.n} to prioritise{x.late ? `, ${x.late} past their own date` : ''}" onclick={() => pickIni(x.id)}><u style="background:{x.color}"></u><span>{x.name}</span>{#if x.late}<em>{x.late}</em>{/if}{#if x.n}<b>{x.n}</b>{:else}<Icon name="check" size={13} />{/if}</button>
-        {:else}<p>{findI ? 'No initiative matches.' : 'Nothing to prioritise.'}</p>{/each}</div></nav>
+        {#each inis as x (x.id)}<button class:on={ini === x.id} aria-pressed={ini === x.id} title="{x.name}: {x.n} to prioritise{x.late ? `, ${x.late} past their own date` : ''}{!mine && owners[x.id]?.length ? ` · ${ownerOf(x.id)}` : ''}" onclick={() => pickIni(x.id)}><u style="background:{x.color}"></u><span>{x.name}{#if !mine && owners[x.id]?.length}<small class="ow">{ownerOf(x.id)}</small>{/if}</span>{#if x.late}<em>{x.late}</em>{/if}{#if x.n}<b>{x.n}</b>{:else}<Icon name="check" size={13} />{/if}</button>
+        {:else}<p>{findI ? 'No initiative matches.' : mine ? 'Nothing to prioritise in your initiatives.' : 'Nothing to prioritise.'}</p>{/each}</div></nav>
     <nav aria-label="SWCI"><h4><i>2</i>SWCI<small>{apl.length}</small></h4>
       {#if apl.length > 8 || findA}<div class="find"><SearchBox size="sm" bind:value={findA} placeholder="Find a SWCI or lead…" ariaLabel="Find a SWCI" /></div>{/if}
       <div class="ls" onscroll={(e) => { const x = e.currentTarget; if (x.scrollHeight - x.scrollTop - x.clientHeight < 300 && capA < apl.length) capA += STEP; }}>
@@ -103,7 +108,7 @@
     <section>
       <h4><i>3</i><span class="ti">{iniNow?.name ?? 'All initiatives'}{#if appNow}, <s>{appNow.swci}</s> {appNow.name}{:else}, {apl.length} SWCI{apl.length === 1 ? '' : 's'}{/if}</span>{#if appNow}<a class="small" href="/work/{appNow.id}">Open SWCI</a>{/if}</h4>
       <div class="bar">{#if rows.length && !chosen.length}<button class="all" onclick={() => (sel = rows.map((r) => r.id))}><Icon name="check" size={13} />{rows.length === 1 ? 'The item' : `All ${rows.length} items`}</button>{/if}
-        <QuickPrioritise {items} onmore={() => (more = items)} ondone={done} {next} />{#if chosen.length}<button class="btn ghost sm" onclick={() => (sel = [])}>Untick</button>{/if}</div>
+        <QuickPrioritise {items} leads={d.leads} onmore={() => (more = items)} ondone={done} {next} />{#if chosen.length}<button class="btn ghost sm" onclick={() => (sel = [])}>Untick</button>{/if}</div>
       <DataGrid {rows} columns={cols} rowKey={(r) => r.id} selectable bind:selected={sel} onrowopen={(r) => (sel = sel.includes(r.id) ? sel.filter((x) => x !== r.id) : [...sel, r.id])} storageKey="work-todo" exportName="lego-to-prioritise" height="max(240px, calc(100vh - 390px))">
         {#snippet empty()}<strong>{todo.length ? 'Nothing left here' : 'Everything is prioritised'}</strong>{todo.length ? 'Choose another SWCI or initiative.' : 'New items of your initiatives come here.'}{/snippet}
         {#snippet cell(r: Row, c: GridColumn<Row>)}
@@ -121,6 +126,7 @@
 
 <style>
   .steps { display: grid; grid-template-columns: 232px 244px minmax(0, 1fr); padding: 0; overflow: hidden; } nav { display: flex; flex-direction: column; min-width: 0; border-right: 1px solid var(--line-soft); max-height: calc(100vh - 232px); } section { min-width: 0; } h4 { display: flex; align-items: center; gap: 8px; min-height: 30px; margin: 0; padding: 10px 14px 6px; font-size: 13.5px; } h4 i { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--mark); color: var(--mark-fg); font-size: 11px; font-style: normal; font-weight: 700; line-height: 1; } h4 small { color: var(--text-4); font-weight: 500; } h4 .ti { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } h4 a { margin-left: auto; white-space: nowrap; } s { flex: none; text-decoration: none; font-family: var(--font-mono); font-size: 11.5px; font-weight: 600; color: var(--accent); }
+  .ow { margin-left: 6px; color: var(--text-4); font-size: 11.5px; } .ls .on .ow { color: inherit; opacity: .75; }
   .find { display: flex; padding: 0 10px 6px; } .find > :global(*) { flex: 1; min-width: 0; } .ls { flex: 1; min-height: 0; overflow-y: auto; padding: 0 6px 8px; } .ls button { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 8px 0 10px; border: 0; border-radius: 10px; background: none; color: var(--text-1); font: inherit; text-align: left; cursor: pointer; } .ls button:hover { background: var(--wash-2); } .ls button.on { background: var(--sel); color: var(--sel-fg); } .ls span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } u { flex: none; width: 9px; height: 9px; border-radius: 3px; } .ls b { flex: none; color: var(--text-3); font-weight: 640; font-variant-numeric: tabular-nums; } .ls .on b { color: inherit; } em { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: color-mix(in srgb, var(--error) 13%, transparent); color: var(--error); font-size: 11px; font-style: normal; font-weight: 700; line-height: 1; } .ls :global(svg) { flex: none; color: var(--success); }
   .bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; padding: 2px 14px 4px; } .all { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 13px; border: 0; border-radius: 999px; background: var(--mark); color: var(--mark-fg); font: inherit; font-size: 12.5px; font-weight: 640; cursor: pointer; } .late { color: var(--error); font-weight: 600; } p { padding: 8px 12px; margin: 0; color: var(--text-4); }
   @media (max-width: 1180px) { .steps { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } nav { max-height: 300px; } nav:nth-child(2) { border-right: 0; } section { grid-column: 1 / -1; border-top: 1px solid var(--line-soft); } }

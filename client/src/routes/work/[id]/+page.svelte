@@ -109,7 +109,7 @@
     {#if d.can_manage}
       <section class="card">
         <div class="card-head"><h3>Choose what to work on next</h3><span class="muted small">{d.candidates.length} {risksOn() ? 'open risks and initiative rows on this application' : 'items not prioritised yet'}</span></div>
-        <div class="qb">{#key id}<QuickPrioritise items={picked} onmore={openForm} ondone={() => { selected = []; reload(); }} {next} />{/key}</div>
+        <div class="qb">{#key id}<QuickPrioritise items={picked} leads={{ [d.application.id]: d.leads }} onmore={openForm} ondone={() => { selected = []; reload(); }} {next} />{/key}</div>
         <DataGrid rows={d.candidates} columns={d.candidates.some((c) => c.kind === 'risk') ? cols : cols.filter((c) => !['label', 'severity', 'score'].includes(c.key))} rowKey={key} selectable bind:selected onrowopen={(c) => (selected = selected.includes(key(c)) ? selected.filter((x) => x !== key(c)) : [...selected, key(c)])} height="420px" storageKey="work-cand" exportName={`candidates-${d.application.swci}`}>
           {#snippet empty()}<strong>Nothing left to prioritise</strong>Everything on this SWCI is prioritised or done.{/snippet}
           {#snippet cell(c: Candidate, k: GridColumn<Candidate>)}

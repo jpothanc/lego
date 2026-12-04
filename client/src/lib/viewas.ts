@@ -5,8 +5,9 @@ const STREAM = 'lego.stream';
 export function viewAs(): string | null {
   try { return sessionStorage.getItem(KEY); } catch { return null; }
 }
-export function setViewAs(user: string | null, to = '/') {
-  try { if (user) sessionStorage.setItem(KEY, user); else sessionStorage.removeItem(KEY); sessionStorage.removeItem(STREAM); } catch { /* storage blocked */ }
+/** keepStream: the person works in the chosen stream, so it stays chosen. */
+export function setViewAs(user: string | null, to = '/', keepStream = false) {
+  try { if (user) sessionStorage.setItem(KEY, user); else sessionStorage.removeItem(KEY); if (!keepStream) sessionStorage.removeItem(STREAM); } catch { /* storage blocked */ }
   location.href = to;   // a full load: nothing of the previous person stays on screen
 }
 /** The stream chosen in the header; the server limits everything to it. Per browser tab. */

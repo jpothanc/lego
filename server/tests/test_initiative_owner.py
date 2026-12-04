@@ -156,3 +156,23 @@ def test_risk_lead_reorders_board(fx):
     for headers in (RL, RM):
         got = [i["id"] for i in c.get("/api/v1/initiatives/board", headers=headers).json()["items"]]
         assert got == rev
+
+
+def test_priorities_show_each_risk_member_their_own_initiatives(fx):
+    """Priorities knows whose each initiative is and where its work stands, so the risk team can start from their own."""
+    c = fx["c"]
+    other = c.post("/api/v1/initiatives", json={"name": "Other", "owner": "m.other"}).json()
+    c.put("/api/v1/initiatives/%d/schema" % other["id"], json={"version": 0, "key_column": "Host", "columns": [{"label": "Host", "type": "text"}]})
+    c.post("/api/v1/initiatives/%d/items" % other["id"], json={"application_id": fx["a"]["id"], "attributes": {"host": "srv9"}})
+    inis = {i["name"]: i for i in c.get("/api/v1/work/overview", headers=RM).json()["initiatives"]}
+    assert inis["RHEL"]["mine"] is True and inis["RHEL"]["owners"] == ["m.ember"] and inis["Other"]["mine"] is False
+    assert inis["RHEL"]["todo"] == 1 and inis["RHEL"]["swcis"] == 1 and inis["RHEL"]["to_accept"] == 0
+    # Given to the SWCI lead: no longer to prioritise, now waiting for them to start.
+    assert c.post(fx["A"] + "/prioritise", headers=RM, json={"entries": [{"kind": "item", "ref_id": fx["row"]["id"]}], "due_date": DUE}).status_code == 201
+    inis = {i["name"]: i for i in c.get("/api/v1/work/overview", headers=RM).json()["initiatives"]}
+    assert (inis["RHEL"]["todo"], inis["RHEL"]["to_accept"], inis["RHEL"]["next_due"]) == (0, 1, DUE)
+    assert inis["Other"]["todo"] == 1
+    # Each prioritised item says whether it is the caller's.
+    item = next(w for w in c.get("/api/v1/work/items", headers=RM).json()["items"] if w["ref_id"] == fx["row"]["id"])
+    assert item["mine"] is True and item["initiative_id"] == fx["ini"]["id"]
+    assert next(w for w in c.get("/api/v1/work/items", headers=RM2).json()["items"] if w["ref_id"] == fx["row"]["id"])["mine"] is False

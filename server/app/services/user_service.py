@@ -158,8 +158,18 @@ class UserService:
                 select(app_user.c.user_id, app_user.c.display_name).where(app_user.c.active == True)  # noqa: E712
                 .order_by(app_user.c.display_name))]
 
-    def view_as(self) -> list[dict] | None:
-        """People to try Lego as, for the header switch. Only with dev sign-in, where X-User is honoured anyway."""
+    @staticmethod
+    def _people_of(conn, stream_id: int) -> set[str]:
+        """Everyone who works in a stream: its members and the SWCI leads of its applications."""
+        return {u.lower() for (u,) in conn.execute(select(team_member.c.user_id).where(team_member.c.team_id == stream_id).union(
+            select(swci_lead.c.user_id).select_from(swci_lead.join(application, application.c.id == swci_lead.c.application_id))
+            .where(application.c.stream_id == stream_id)))}
+
+    def view_as(self, p: Principal | None = None) -> list[dict] | None:
+        """People to try Lego as, for the header switch. Only with dev sign-in, where X-User is honoured anyway.
+
+        With a stream chosen in the header, only that stream's people, plus the caller (so the switch still shows who they
+        are) and the usual dev user (the way back)."""
         a = self.settings.auth
         if a.mode != "dev":
             return None
@@ -175,6 +185,11 @@ class UserService:
                         swci_lead.join(application, application.c.id == swci_lead.c.application_id))).all():
                 if t in names:
                     sits.setdefault(u.lower(), set()).add(names[t])
+            # Only a stream they may look at; anything else is ignored, as everywhere else.
+            only = self._people_of(conn, p.stream) if p is not None and p.stream is not None and p.stream in streams.ids(conn, p) else None
+        if only is not None:
+            only |= {p.user_id.lower(), a.dev_user.lower()}      # who is looking, and the way back to your own view
+            rows = [x for x in rows if x[0].lower() in only]
         order = {"admin": 0, "risk_lead": 1, "stream_lead": 2, "risk_member": 3, "swci_lead": 4}
         out = [{"user_id": u, "display_name": n, "role": lead.get(u.lower(), r) if r == "user" else r,
                 "is_default": u.lower() == a.dev_user.lower(),
@@ -200,6 +215,8 @@ class UserService:
     def list(self, p: Principal) -> list[dict]:
         p.require("admin.users")
         with self.db.read() as conn:
+            # With a stream chosen in the header, only the people who work in it.
+            only = self._people_of(conn, p.stream) if p.stream is not None else None
             # Each person's stream roles, so Users & access shows the whole picture.
             streams: dict[str, list] = {}
             order = {"stream_lead": 0, "risk_lead": 1, "member": 2}
@@ -210,6 +227,8 @@ class UserService:
                     {"id": r["id"], "name": r["name"], "color": r["color"], "role": r["role"]})
             out = []
             for r in conn.execute(select(app_user).order_by(app_user.c.display_name)).mappings():
+                if only is not None and r["user_id"].lower() not in only:
+                    continue
                 d = _out(r)
                 d["streams"] = sorted(streams.get(r["user_id"].lower(), []), key=lambda x: (order.get(x["role"], 3), x["name"]))
                 out.append(d)

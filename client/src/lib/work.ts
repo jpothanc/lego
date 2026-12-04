@@ -6,6 +6,7 @@ export interface WorkItem {
   state: 'open' | 'done'; status: string; overdue: boolean; assigned_by: string; assigned_at: string; status_by: string | null;
   status_at: string | null; signed_by: string | null; signed_at: string | null; version: number;
   external_status?: string | null; external_checked_at?: string | null; external_checked_by?: string | null; external_note?: string | null;
+  initiative_id?: number | null; mine?: boolean;
   can_manage: boolean; can_report: boolean; can_ack?: boolean; can_sign: boolean; can_verify?: boolean; can_complete?: boolean; last_comment: string | null;
 }
 export interface WorkDetail extends WorkItem {
@@ -16,6 +17,11 @@ export interface WorkDetail extends WorkItem {
 export interface Candidate { kind: 'risk' | 'item'; ref_id: number; label: string; title: string; source: string; severity: string | null; score: number | null; status: string; due_date: string | null }
 export interface AppWork { application: { id: number; swci: string; name: string; crew: string | null; stream_id: number | null; email_group: string | null }; leads: Lead[]; can_manage: boolean; i_lead: boolean; candidates: Candidate[]; items: WorkItem[] }
 export interface AppRow { id: number; swci: string; name: string; crew: string | null; stream_id: number | null; leads: Lead[]; has_group: boolean; can_manage: boolean; i_lead: boolean; risks: number; rows: number; todo: number; open: number; signoff: number; verify?: number; blocked: number; overdue: number; done: number; next_due: string | null }
+/** An open initiative and where its work stands (Priorities, Initiatives tab). */
+export interface IniRow {
+  id: number; name: string; color: string; stream_id: number | null; target_date: string | null; owners: string[]; mine: boolean;
+  swcis: number; todo: number; todo_late: number; to_accept: number; in_progress: number; blocked: number; to_sign: number; overdue: number; done: number; next_due: string | null;
+}
 export interface Contact { id: number; swci: string; name: string; owner: string | null; crew: string | null; stream_id: number | null; leads: Lead[]; email_group: { id: number; name: string; active: boolean } | null; can_manage: boolean; version: number; updated_at: string; updated_by: string }
 
 export const WORK: Record<string, { label: string; color: string }> = {
