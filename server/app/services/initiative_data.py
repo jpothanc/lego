@@ -48,6 +48,7 @@ BUILTINS = {"status": ("Status", ("status", "state", "progress")),
             "owner": ("Owner", ("owner", "assignee", "assignedto", "responsible")),
             "due_date": ("Due date", ("duedate", "due", "targetdate", "deadline")),
             "application": ("SWCI", ("swci", "application", "app", "swciid"))}
+MAX_KEYS = 5            # columns that together identify a row
 KEY_HINT = re.compile(r"(host|server|^id$|id$|key|ref|name|number|cve|ticket)")
 
 
@@ -105,10 +106,20 @@ def _slug(label: str, taken: set[str]) -> str:
     return key
 
 
-def clean_columns(raw: list[dict], key_column: str | None, keep: list[dict] | None = None) -> tuple[list[dict], str | None]:
+def key_cols(key: str | None) -> list[str]:
+    """The columns that identify a row: one, or several stored as "a,b" (column keys never hold a comma)."""
+    return [k for k in (key or "").split(",") if k]
+
+
+def key_label(cols: list[dict], key: str | None) -> str:
+    by = {c["key"]: c["label"] for c in cols}
+    return " + ".join(by.get(k, k) for k in key_cols(key))
+
+
+def clean_columns(raw: list[dict], key_column, keep: list[dict] | None = None) -> tuple[list[dict], str | None]:
     """Validate a column list. ``keep``: existing columns; any not sent back are
-    hidden rather than dropped, so their data survives. ``key_column`` may be a
-    key or (for a brand-new column) its label."""
+    hidden rather than dropped, so their data survives. ``key_column``: the column (or a list of
+    columns) that identifies a row, each a key or (for a brand-new column) its label."""
     errs, out = [], []
     taken = {c["key"] for c in (keep or [])} | {str(c.get("key")) for c in raw if c.get("key")}
     seen_keys: set[str] = set()
@@ -145,15 +156,25 @@ def clean_columns(raw: list[dict], key_column: str | None, keep: list[dict] | No
         if c["key"] not in seen_keys:
             out.append(dict(c, active=False))
     key = None
-    if key_column:
-        hit = next((c for c in out if c["active"] and key_column in (c["key"], c["label"])), None)
+    if isinstance(key_column, str):
+        # A label may hold a comma; a list of keys never matches one whole.
+        whole = any(c["active"] and key_column in (c["key"], c["label"]) for c in out)
+        key_column = [key_column] if whole else [k.strip() for k in key_column.split(",") if k.strip()]
+    wanted = list(dict.fromkeys(str(k) for k in (key_column or []) if str(k).strip()))
+    if len(wanted) > MAX_KEYS:
+        errs.append(field_error("key_column", "At most %d columns can identify a row" % MAX_KEYS))
+    keys = []
+    for want in wanted[:MAX_KEYS]:
+        hit = next((c for c in out if c["active"] and want in (c["key"], c["label"])), None)
         if not hit:
             errs.append(field_error("key_column", "Choose one of the columns"))
         elif hit["type"] in ("multiselect", "boolean"):
             errs.append(field_error("key_column", "A %s column can't identify rows" % hit["type"]))
         else:
-            key = hit["key"]
+            keys.append(hit["key"])
             hit["required"] = True
+    if keys:
+        key = ",".join(dict.fromkeys(keys))
     if errs:
         raise ValidationFailed(errs[0]["message"], errs)
     return out, key
@@ -208,11 +229,13 @@ def _clean_attrs(defs: list[FieldDef], incoming: dict, existing: dict | None, pa
 
 
 def _key_value(attrs: dict, key: str | None) -> str | None:
-    if not key or attrs.get(key) in (None, ""):
+    """What identifies the row, compared without case. Several columns: their values joined; blank if any is blank."""
+    ks = key_cols(key)
+    if not ks or any(attrs.get(k) in (None, "") for k in ks):
         return None
-    v = str(attrs[key]).strip().casefold()
+    v = "\x1f".join(str(attrs[k]).strip().casefold() for k in ks)
     if len(v) > 400:
-        raise ValidationFailed("The identifying value is too long.", [field_error("attributes." + key, "at most 400 characters")])
+        raise ValidationFailed("The identifying value is too long.", [field_error("attributes." + ks[0], "at most 400 characters")])
     return v
 
 
@@ -343,8 +366,8 @@ class InitiativeData:
         self._initiative(conn, iid)
         r = conn.execute(select(initiative_schema).where(initiative_schema.c.initiative_id == iid)).mappings().first()
         if not r:
-            return {"columns": [], "key_column": None, "template_name": None, "version": 0}
-        return {"columns": json.loads(r["columns"]), "key_column": r["key_column"],
+            return {"columns": [], "key_column": None, "key_columns": [], "template_name": None, "version": 0}
+        return {"columns": json.loads(r["columns"]), "key_column": r["key_column"], "key_columns": key_cols(r["key_column"]),
                 "template_name": r["template_name"], "version": r["version"]}
 
     def schema(self, p: Principal, iid: int) -> dict:
@@ -459,7 +482,7 @@ class InitiativeData:
     @staticmethod
     def _tpl(r) -> dict:
         return {"id": r["id"], "name": r["name"], "description": r["description"], "columns": json.loads(r["columns"]),
-                "key_column": r["key_column"], "version": r["version"], "updated_by": r["updated_by"],
+                "key_column": r["key_column"], "key_columns": key_cols(r["key_column"]), "version": r["version"], "updated_by": r["updated_by"],
                 "updated_at": r["updated_at"].isoformat() + "Z"}
 
     def templates(self, p: Principal) -> dict:
@@ -625,7 +648,9 @@ class InitiativeData:
                 stages[o["stage"]] += 1
             return {"items": out, "stages": stages, "total": total, "truncated": total > len(rows),
                     "counts": counts, "overdue": int(overdue or 0), "statuses": STATUSES,
-                    "can_edit": p.can("risk.update"), "can_define": can_define(conn, p, iid), "schema_version": sch["version"]}
+                    "can_edit": p.can("risk.update"), "can_define": can_define(conn, p, iid), "schema_version": sch["version"],
+                    "can_resync": p.can("risk.update") and (can_edit(conn, p, iid) or bool(conn.execute(select(initiative_owner.c.user_id).where(
+                        initiative_owner.c.initiative_id == iid, func.lower(initiative_owner.c.user_id) == p.user_id.lower())).first()))}
 
     def _get(self, conn, p: Principal, iid: int, item_id: int) -> dict:
         r = conn.execute(self._select(p, iid, initiative_item.c.id == item_id)).mappings().first()
@@ -686,7 +711,7 @@ class InitiativeData:
 
     def _dup(self, key: str | None):
         return Conflict("Another row in this initiative already has that identifying value.", [
-            field_error("attributes.%s" % key, "Already used by another row")])
+            field_error("attributes.%s" % k, "Already used by another row") for k in key_cols(key)])
 
     def create_item(self, p: Principal, iid: int, body: dict) -> dict:
         p.require("risk.update")
@@ -773,21 +798,22 @@ class InitiativeData:
             raise Conflict("%s prioritised. Its status comes from the SWCI lead's update and the sign-off." % (
                 "This row is" if len(ids) == 1 else "%d of these rows are" % n))
 
-    def _withdraw(self, conn, p: Principal, ids: list[int]) -> int:
-        """The rows are about to go: take back what was prioritised for them, so nobody is left with work on nothing."""
-        n, told = 0, {}
+    def _withdraw(self, conn, p: Principal, ids: list[int], reason: str = "Its row was deleted", told: dict | None = None) -> int:
+        """The rows are about to go: take back what was prioritised for them, so nobody is left with work on nothing.
+        ``told``: collect {person: count} for the caller to tell them, instead of telling them here."""
+        n, tell, told = 0, told is None, ({} if told is None else told)
         now = utcnow()
         for i in range(0, len(ids), 1000):
             for w in conn.execute(select(work_priority.c.id, work_priority.c.assignee, work_priority.c.application_id).where(
                     work_priority.c.kind == "item", work_priority.c.state == "open", work_priority.c.ref_id.in_(ids[i:i + 1000]))).all():
                 conn.execute(update(work_priority).where(work_priority.c.id == w[0]).values(state="withdrawn", version=work_priority.c.version + 1))
-                conn.execute(insert(work_update).values(priority_id=w[0], at=now, actor=p.user_id, action="withdrawn", comment="Its row was deleted"))
+                conn.execute(insert(work_update).values(priority_id=w[0], at=now, actor=p.user_id, action="withdrawn", comment=reason))
                 audit.write(conn, actor=p.user_id, entity_type="work_priority", entity_id=w[0], action="withdrawn",
-                            changes=[{"field": "state", "old": "open", "new": "withdrawn"}], reason="Its row was deleted")
+                            changes=[{"field": "state", "old": "open", "new": "withdrawn"}], reason=reason)
                 n += 1
                 for u in ([w[1]] if w[1] else [x[0] for x in conn.execute(select(swci_lead.c.user_id).where(swci_lead.c.application_id == w[2])).all()]):
                     told[u] = told.get(u, 0) + 1
-        for u, k in told.items():
+        for u, k in (told.items() if tell else ()):
             notify(conn, [u], kind="work", risk_id=None, actor=p.user_id, title="%d prioritised item%s taken back" % (k, " was" if k == 1 else "s were"),
                    body="The row%s deleted from the initiative. There is nothing left to do." % (" was" if k == 1 else "s were"))
         return n
@@ -971,6 +997,11 @@ class InitiativeData:
                         t = b if known or n in ("swci", "swciid") else ""
                 except ValueError:
                     t = ""
+            if not t and len(n) >= 4:
+                # "Service name" for Service, "Licence ends (date)" for Licence ends: one column only, never a guess between two.
+                near = {v for k, v in syn.items() if len(k) >= 4 and (k in n or n in k)} - used
+                if len(near) == 1:
+                    t = near.pop()
             if t in used:
                 t = ""
             if t:
@@ -1047,7 +1078,7 @@ class InitiativeData:
                     if not errors:
                         kv = _key_value(attrs, kc)
                         if kc and kv is None:
-                            errors.append("%s is blank" % next(c["label"] for c in sch["columns"] if c["key"] == kc))
+                            errors.append("%s is blank" % key_label(sch["columns"], kc))
                         elif kv is not None and kv in seen:
                             errors.append("Same as row %d in this paste" % seen[kv])
                         elif kv is not None and kv in hidden:

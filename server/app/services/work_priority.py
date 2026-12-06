@@ -466,8 +466,8 @@ class WorkPriorities:
     @staticmethod
     def _item_text(attrs: dict, sch: dict | None) -> tuple[str, list[dict]]:
         cols = [c for c in (sch or {}).get("columns", []) if c.get("active", True)]
-        key = (sch or {}).get("key_column")
-        order = sorted(cols, key=lambda c: c["key"] != key)
+        keys = [k for k in ((sch or {}).get("key_column") or "").split(",") if k]
+        order = sorted(cols, key=lambda c: keys.index(c["key"]) if c["key"] in keys else len(keys))
         fields = []
         for c in order:
             v = attrs.get(c["key"])

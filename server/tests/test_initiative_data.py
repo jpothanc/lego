@@ -377,3 +377,13 @@ def test_card_opens_swcis_crews_and_overdue(w):
     o = r.json()
     assert r.status_code == 200 and [s["application"]["swci"] for s in o["swcis"]] == ["CE-1"]
     assert o["crews"] == [] and o["overdue"] == 0 and not o["can_manage_crews"]
+
+
+def test_only_the_initiatives_columns_are_taken_from_a_sheet(w):
+    """A sheet with more columns than the template: the extra ones are left out, near headers still match."""
+    _schema(w)
+    d = w["c"].post(w["i"] + "/items/paste", json={"text": "Hostname (FQDN)\tOS\tCost centre\tSWCI\nsrv1\tRHEL7\tCC-9\tAT-1"}).json()
+    assert d["mapping"] == ["attr.hostname", "attr.os", "", "application"]
+    r = w["c"].post(w["i"] + "/items/import", json={"rows": d["rows"], "mapping": d["mapping"], "schema_version": d["schema"]["version"]})
+    assert r.json()["summary"]["create"] == 1
+    assert _items(w)["items"][0]["attributes"] == {"hostname": "srv1", "os": "RHEL7"}

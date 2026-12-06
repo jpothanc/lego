@@ -1,0 +1,290 @@
+<script lang="ts">
+  // Resync an initiative with a fresh extract from its source system: load it, say what identifies a row and which
+  // column is the source's status, see what each row would do (new, closed, reopened, changed, missing), then apply.
+  import { api, ApiError } from '$lib/api';
+  import { askConfirm } from '$lib/confirm.svelte';
+  import { STAGE } from '$lib/explorer';
+  import { ago, fmtDateTime } from '$lib/format';
+  import type { GridColumn } from '$lib/grid';
+  import { keyList, type Schema } from '$lib/schema';
+  import { can, myTeams, personName, teamOptions } from '$lib/session.svelte';
+  import { toast } from '$lib/toast.svelte';
+  import DataGrid from './DataGrid.svelte';
+  import FilterMenu from './FilterMenu.svelte';
+  import Icon from './Icon.svelte';
+  import Modal from './Modal.svelte';
+  import Select from './Select.svelte';
+
+  let { base, schema, name, onclose, ondone }: { base: string; schema: Schema; name: string; onclose: () => void; ondone: () => void } = $props();
+
+  type Kind = 'new' | 'closed' | 'reopened' | 'changed' | 'unchanged' | 'missing' | 'error';
+  interface Read { headers: string[]; rows: string[][]; mapping: string[]; schema: Schema; targets: { key: string; label: string; required: boolean }[] }
+  interface Change { field: string; label: string; old: any; new: any }
+  interface Entry { row: number | null; kind: Kind; key: string; item_id: number | null; swci: string | null; stage: string | null; source_status: string | null; changes: Change[]; work: 'finish' | 'withdraw' | 'send_back' | null; errors: string[] }
+  interface Result {
+    summary: Record<Kind | 'total', number>; effects: { finish: number; withdraw: number; send_back: number }; results: Entry[];
+    status_values: { value: string; count: number; closed: boolean }[]; has_status: boolean; key_columns: string[]; key_label: string; key_changed: boolean;
+    last: { at: string; by: string; counts: Record<string, number> } | null; mapping: string[];
+  }
+
+  const KIND: Record<Kind, { label: string; one: string; tip: string; tone: string }> = {
+    new: { label: 'New', one: 'New', tip: 'In the extract, not in Lego yet: added', tone: 'ok' },
+    closed: { label: 'Closed by source', one: 'Closed by source', tip: 'The source shows it closed: the row is done and open SWCI work is finished or taken back', tone: 'ok' },
+    reopened: { label: 'Reopened by source', one: 'Reopened', tip: 'The source still shows it open although Lego has it done or reported: it goes back to work', tone: 'warn' },
+    changed: { label: 'Changed', one: 'Changed', tip: 'Other values differ: updated', tone: 'accent' },
+    unchanged: { label: 'Unchanged', one: 'Unchanged', tip: 'Already the same as the source', tone: '' },
+    missing: { label: 'Not in extract', one: 'Not in extract', tip: 'In Lego but not in the extract', tone: 'warn' },
+    error: { label: 'Errors', one: 'Error', tip: "Can't be used; the other rows still can", tone: 'danger' },
+  };
+  const ORDER: Kind[] = ['new', 'closed', 'reopened', 'changed', 'missing', 'unchanged', 'error'];
+  const WORK: Record<string, string> = { finish: 'External check done', withdraw: 'Taken back from SWCI leads', send_back: 'Sent back to SWCI lead' };
+  const TARGET_SOURCE = 'source_status';
+
+  let step = $state<'load' | 'compare'>('load');
+  let text = $state('');
+  let file = $state<File | null>(null);
+  let hasHeader = $state(true);
+  let d = $state<Read | null>(null);
+  let mapping = $state<string[]>([]);
+  let keys = $state<string[]>(keyList(schema.key_column));
+  let closedValues = $state<string[] | null>(null);       // null: let Lego recognise them
+  let missing = $state<'keep' | 'close'>('keep');
+  let stream = $state<string | null>(null);
+  let res = $state<Result | null>(null);
+  let show = $state<Kind | null>(null);
+  let busy = $state(false);
+  let applying = $state(false);
+  let checking = $state(false);
+  let err = $state('');
+  let over = $state(false);
+
+  const keyable = $derived(schema.columns.filter((c) => c.active && c.type !== 'multiselect' && c.type !== 'boolean'));
+  const keyOpts = $derived(keyable.map((c) => ({ value: c.key!, label: c.label })));
+  const streams = $derived(teamOptions().filter((o) => can('risk.read_all') || myTeams.ids.includes(Number(o.value))));
+  const statusCol = $derived(mapping.findIndex((m) => m === TARGET_SOURCE));
+  const targets = $derived(d ? [
+    ...d.targets.filter((t) => t.key !== 'status'),
+    { key: TARGET_SOURCE, label: 'Status in the source', required: false },
+  ] : []);
+  const fail = (e: unknown) => { err = e instanceof ApiError ? Object.values(e.fieldErrors)[0] ?? e.message : String(e); };
+
+  async function read() {
+    busy = true; err = '';
+    try {
+      if (file) {
+        const f = new FormData(); f.append('file', file); f.append('has_header', String(hasHeader));
+        d = await api.upload<Read>(base + '/items/upload', f);
+      } else d = await api.post<Read>(base + '/items/paste', { text, has_header: hasHeader });
+      // A status column in an extract is the source's status, not Lego's.
+      mapping = d.mapping.map((m) => (m === 'status' ? TARGET_SOURCE : m));
+      if (!mapping.includes(TARGET_SOURCE)) {
+        const i = d.headers.findIndex((h, j) => !mapping[j] && /^(status|state|source ?status|ext(ernal)? ?status|progress)$/i.test(h.trim()));
+        if (i >= 0) mapping[i] = TARGET_SOURCE;
+      }
+      closedValues = null;
+      auto = true;
+      step = 'compare';
+      await preview();
+    } catch (e) { fail(e); } finally { busy = false; }
+  }
+
+  // Headers only until you choose the columns yourself: then "No status column" stays no status column.
+  let auto = true;
+  const body = () => ({ rows: d!.rows, headers: auto ? d!.headers : [], mapping, key_columns: keys, closed_values: closedValues, missing,
+    stream_id: stream ? Number(stream) : null, schema_version: d!.schema.version });
+  let seq = 0;
+  async function preview() {
+    if (!d) return;
+    const n = ++seq;
+    checking = true; err = '';
+    try {
+      const r = await api.post<Result>(base + '/resync/preview', body());
+      if (n !== seq) return;
+      res = r;
+      if (auto) mapping = [...r.mapping];          // what Lego took the columns to be, e.g. a Status column of unknown words
+      if (closedValues === null) closedValues = r.status_values.filter((v) => v.closed).map((v) => v.value);
+      if (show && !r.summary[show]) show = null;
+    } catch (e) { if (n === seq) { res = null; fail(e); } } finally { if (n === seq) checking = false; }
+  }
+  function flip(v: string) {
+    const low = v.toLowerCase();
+    const cur = closedValues ?? [];
+    closedValues = cur.some((x) => x.toLowerCase() === low) ? cur.filter((x) => x.toLowerCase() !== low) : [...cur, v];
+    preview();
+  }
+  const isClosed = (v: string) => (closedValues ?? []).some((x) => x.toLowerCase() === v.toLowerCase());
+
+  const writes = $derived(res ? res.summary.new + res.summary.closed + res.summary.reopened + res.summary.changed + (missing === 'close' ? res.results.filter((e) => e.kind === 'missing' && (e.changes.length || e.work)).length : 0) : 0);
+  async function apply() {
+    if (!res) return;
+    const e = res.effects, work = e.finish + e.withdraw + e.send_back;
+    const lines = [
+      res.summary.new && `${res.summary.new} new row${res.summary.new === 1 ? '' : 's'} added`,
+      res.summary.closed && `${res.summary.closed} row${res.summary.closed === 1 ? '' : 's'} marked done`,
+      res.summary.reopened && `${res.summary.reopened} row${res.summary.reopened === 1 ? '' : 's'} reopened`,
+      res.summary.changed && `${res.summary.changed} row${res.summary.changed === 1 ? '' : 's'} updated`,
+      e.withdraw && `${e.withdraw} prioritised item${e.withdraw === 1 ? '' : 's'} taken back from the SWCI leads`,
+      e.send_back && `${e.send_back} report${e.send_back === 1 ? '' : 's'} sent back to the SWCI leads`,
+      e.finish && `${e.finish} item${e.finish === 1 ? '' : 's'} waiting for the external check closed`,
+      res.key_changed && `${name} will identify rows by ${res.key_label} from now on`,
+    ].filter(Boolean);
+    if (work || res.key_changed) {
+      const ok = await askConfirm({ title: 'Apply the resync?', message: lines.join('. ') + '.',
+        detail: work ? 'The SWCI leads concerned are told in Lego. Everything is kept in the history.' : undefined, confirmLabel: 'Apply' });
+      if (!ok) return;
+    }
+    busy = applying = true; err = '';
+    try {
+      const r = await api.post<Result>(base + '/resync/apply', body());
+      const s = r.summary;
+      toast(`Resynced: ${[s.new && `${s.new} new`, s.closed && `${s.closed} closed`, s.reopened && `${s.reopened} reopened`, s.changed && `${s.changed} updated`].filter(Boolean).join(' · ') || 'nothing to change'}${s.error ? ` · ${s.error} row${s.error === 1 ? '' : 's'} with errors left out` : ''}`, s.error ? 'error' : 'ok', 7000);
+      ondone();
+    } catch (e) { fail(e); } finally { busy = applying = false; }
+  }
+  function close() { if (step === 'compare' && d && d.schema.version !== schema.version) ondone(); else onclose(); }
+  // A dropped or chosen file is compared at once.
+  function pick(e: Event) { file = (e.target as HTMLInputElement).files?.[0] ?? null; if (file) read(); }
+  function drop(e: DragEvent) { e.preventDefault(); file = e.dataTransfer?.files?.[0] ?? null; if (file) read(); }
+  const ignored = $derived(d ? d.headers.filter((h, i) => h.trim() && !mapping[i]) : []);
+
+  // ── the comparison ───────────────────────────────────────────────────
+  const fmt = (v: any) => v === null || v === undefined || v === '' ? '—' : Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? (v ? 'Yes' : 'No') : String(v);
+  const stLabel = (v: any) => ({ todo: 'Not prioritised', in_progress: 'In progress', blocked: 'Blocked', done: 'Done' } as Record<string, string>)[v] ?? fmt(v);
+  const changeText = (e: Entry) => e.changes.map((c) => c.field === 'status' ? `Status ${stLabel(c.old)} → ${stLabel(c.new)}` : `${c.label} ${fmt(c.old)} → ${fmt(c.new)}`).join(' · ');
+  const shown = $derived((res?.results ?? []).filter((e) => !show || e.kind === show));
+  const columns: GridColumn<Entry>[] = [
+    { key: 'kind', label: 'Outcome', width: 150, value: (e) => ORDER.indexOf(e.kind), text: (e) => KIND[e.kind].one },
+    { key: 'key', label: 'Identifies', width: 190, value: (e) => e.key, text: (e) => e.key },
+    { key: 'swci', label: 'SWCI', width: 100, value: (e) => e.swci ?? '', text: (e) => e.swci ?? '' },
+    { key: 'stage', label: 'In Lego now', width: 130, value: (e) => e.stage ?? '', text: (e) => (e.stage ? STAGE[e.stage as keyof typeof STAGE]?.label ?? e.stage : '') },
+    { key: 'source_status', label: 'Source status', width: 120, value: (e) => e.source_status ?? '', text: (e) => e.source_status ?? '' },
+    { key: 'work', label: 'SWCI work', width: 190, value: (e) => e.work ?? '', text: (e) => (e.work ? WORK[e.work] : '') },
+    { key: 'changes', label: 'What changes', width: 340, value: (e) => changeText(e) || e.errors.join(' · '), text: (e) => changeText(e) || e.errors.join(' · ') },
+    { key: 'row', label: 'Line', width: 70, align: 'right', value: (e) => e.row ?? 0, text: (e) => (e.row ? String(e.row) : '') },
+  ];
+</script>
+
+<Modal title="Resync with the source" onclose={close} width={step === 'load' ? 820 : 1180} feature="Initiative resync">
+  <ol class="wz">{#each [['load', 'Load the extract'], ['compare', 'Compare and apply']] as [k, label], i}<li class:now={k === step} class:past={k === 'load' && step === 'compare'}><i>{i + 1}</i>{label}</li>{/each}</ol>
+
+  {#if step === 'load'}
+    <p class="muted small">Paste or upload the latest extract from the source system, headers included. Lego matches each row to the rows of
+      <b>{name}</b>{#if keys.length} by <b>{keys.map((k) => schema.columns.find((c) => c.key === k)?.label ?? k).join(' + ')}</b>{/if},
+      then shows what's new, what the source has closed or still has open, and what changed. Nothing changes until you apply.</p>
+    <div class="src">
+      <label class="pz" class:off={!!file}><span><Icon name="copy" size={17} />Paste cells</span><textarea class="pt mono" bind:value={text} rows="10" placeholder={'Hostname\tSWCI\tStatus\nsrv01\tSWCI-1001\tOpen\nsrv02\tSWCI-1001\tClosed'} disabled={!!file} aria-label="Paste cells"></textarea></label>
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      <label class="dz" class:got={!!file} class:over ondragover={(e) => { e.preventDefault(); over = true; }} ondragleave={() => (over = false)} ondrop={(e) => { over = false; drop(e); }}><input type="file" accept=".xlsx,.xlsm,.csv,.tsv,.txt" onchange={pick} /><i><Icon name={file ? 'check' : 'upload'} size={22} /></i><b>{file ? file.name : 'Drop the extract here'}</b><small>{file ? 'Click to choose another' : 'or click to choose Excel or CSV'}</small></label>
+    </div>
+    <div class="row wrap opts"><label class="row small"><input type="checkbox" bind:checked={hasHeader} /> First row is headers</label><span class="spacer"></span>{#if file}<button class="btn ghost sm" onclick={() => (file = null)}>Clear the file</button>{/if}</div>
+  {:else if d}
+    <div class="cfg">
+      <div class="f"><span class="lb">Identify rows by</span>
+        <FilterMenu label="Columns" options={keyOpts} bind:selected={keys} onchange={preview} />
+        {#if res?.key_changed}<span class="tag" title="Saved on the initiative when you apply; later resyncs and pastes use it">new for this initiative</span>{/if}</div>
+      <div class="f"><span class="lb">Status in the source</span>
+        <div class="sel"><Select size="sm" value={statusCol >= 0 ? String(statusCol) : null} clearable placeholder="No status column" label="Status in the source"
+          options={d.headers.map((h, i) => ({ value: String(i), label: h }))}
+          onchange={(v) => { auto = false; mapping = mapping.map((m) => (m === TARGET_SOURCE ? '' : m)); if (v !== null) mapping[Number(v)] = TARGET_SOURCE; closedValues = null; preview(); }} /></div></div>
+      <div class="f"><span class="lb">Rows not in the extract</span>
+        <div class="sel"><Select size="sm" bind:value={missing as any} label="Rows not in the extract" onchange={preview}
+          options={[{ value: 'keep', label: 'Keep them as they are' }, { value: 'close', label: 'Close them, like the source did' }]} /></div></div>
+      {#if streams.length > 1}<div class="f"><span class="lb">Stream for new rows</span>
+        <div class="sel"><Select size="sm" bind:value={stream} clearable placeholder="The SWCI's stream" label="Stream" options={streams} onchange={preview} /></div></div>{/if}
+    </div>
+
+    {#if res?.has_status && res.status_values.length}
+      <div class="vals"><span class="lb" title="Click a value to move it between open and closed">Source values</span>
+        {#each res.status_values as v}<button type="button" class="val" class:closed={isClosed(v.value)} onclick={() => flip(v.value)} title={isClosed(v.value) ? 'Means closed. Click if it means still open' : 'Means still open. Click if it means closed'}>
+          <Icon name={isClosed(v.value) ? 'check' : 'clock'} size={12} />{v.value}<small>{v.count.toLocaleString()}</small></button>{/each}
+      </div>
+    {:else if res && !res.has_status}
+      <p class="note small"><Icon name="info" size={13} />Without a status column only new rows and changed values come through. Choose <b>Status in the source</b> to close and reopen rows too.</p>
+    {/if}
+
+    <details class="map">
+      <summary>Columns <span class="muted">· {mapping.filter(Boolean).length} of {d.headers.length} matched{#if ignored.length} · left out: {ignored.join(', ')}{/if}{#if keys.some((k) => !mapping.includes('attr.' + k))} · <b class="warn">match {keys.filter((k) => !mapping.includes('attr.' + k)).map((k) => keyOpts.find((o) => o.value === k)?.label ?? k).join(', ')}</b>{/if}</span></summary>
+      <div class="mgrid">
+        {#each d.headers as h, i}
+          <div class="m"><span class="mh" title={h}>{h}</span>
+            <Select size="sm" value={mapping[i] || null} clearable placeholder="Ignore" label="Where {h} goes"
+              options={targets.filter((x) => x.key === mapping[i] || !mapping.includes(x.key)).map((x) => ({ value: x.key, label: x.label }))}
+              onchange={(v) => { auto = false; mapping[i] = v ?? ''; if (v === TARGET_SOURCE || mapping[i] === '') closedValues = null; preview(); }} /></div>
+        {/each}
+      </div>
+    </details>
+
+    <div class="dense">
+      <div class="stats">
+        {#each ORDER as k}
+          {#if res && (res.summary[k] || k === 'new' || k === 'closed' || k === 'reopened')}
+            <button type="button" class="stat card k-{KIND[k].tone}" class:on={show === k} title={KIND[k].tip} onclick={() => (show = show === k ? null : k)}><span>{KIND[k].label}</span><b>{res.summary[k].toLocaleString()}</b></button>
+          {/if}
+        {/each}
+        {#if !res}<div class="stat card"><span>{checking ? 'Comparing…' : 'Nothing to compare yet'}</span><b>–</b></div>{/if}
+      </div>
+    </div>
+    {#if res && res.effects.finish + res.effects.withdraw + res.effects.send_back}
+      <p class="eff small"><Icon name="team" size={13} />SWCI work:
+        {[res.effects.withdraw && `${res.effects.withdraw} taken back (closed in the source)`, res.effects.send_back && `${res.effects.send_back} sent back (still open in the source)`, res.effects.finish && `${res.effects.finish} external check done`].filter(Boolean).join(' · ')}. The SWCI leads are told.</p>
+    {/if}
+
+    {#if res}
+      <DataGrid rows={shown} {columns} rowKey={(e) => `${e.kind}-${e.row ?? 'm' + e.item_id}`} height="min(46vh, 460px)" exportName="resync-{name}" countLabel="rows" storageKey="resync-grid">
+        {#snippet cell(e: Entry, c: GridColumn<Entry>)}
+          {#if c.key === 'kind'}<span class="kd k-{KIND[e.kind].tone}"><i></i>{KIND[e.kind].one}</span>
+          {:else if c.key === 'stage'}{#if e.stage}{@const s = STAGE[e.stage as keyof typeof STAGE]}<span class="st" style="--c:{s?.color}"><i></i>{s?.label ?? e.stage}</span>{/if}
+          {:else if c.key === 'work'}{#if e.work}<span class="wk w-{e.work}">{WORK[e.work]}</span>{/if}
+          {:else if c.key === 'changes'}{#if e.errors.length}<span class="er">{e.errors.join(' · ')}</span>{:else}<span title={changeText(e)}>{changeText(e)}</span>{/if}
+          {:else if c.key === 'key'}<span class="mono">{e.key}</span>
+          {:else if c.key === 'swci'}<span class="mono">{e.swci ?? ''}</span>
+          {:else if c.key === 'row'}<span class="muted">{e.row ?? ''}</span>
+          {:else}{c.text?.(e)}{/if}
+        {/snippet}
+        {#snippet empty()}<strong>{show ? 'None of these' : 'The extract is empty'}</strong>{/snippet}
+      </DataGrid>
+    {/if}
+    <p class="muted small foot">Blank cells keep what Lego has. Dates are read day first.
+      {#if res?.last}Last resynced {ago(res.last.at)} by {personName(res.last.by) || res.last.by} <span title={fmtDateTime(res.last.at)}>({fmtDateTime(res.last.at)})</span>.{/if}</p>
+  {/if}
+  {#if err}<div class="field-error">{err}</div>{/if}
+
+  {#snippet footer()}
+    {#if step === 'compare'}<button class="btn" style="margin-right:auto" disabled={busy} onclick={() => { step = 'load'; err = ''; res = null; show = null; }}>Back</button>{/if}
+    <button class="btn" onclick={close}>Cancel</button>
+    {#if step === 'load'}<button class="btn primary" disabled={busy || (!text.trim() && !file)} onclick={read}>{busy ? 'Reading…' : 'Compare'}</button>
+    {:else}<button class="btn primary" disabled={busy || checking || !res || (!writes && !res.key_changed)} onclick={apply}>{applying ? 'Applying…' : checking ? 'Comparing…' : writes ? `Apply ${writes.toLocaleString()} change${writes === 1 ? '' : 's'}` : 'Apply'}</button>{/if}
+  {/snippet}
+</Modal>
+
+<style>
+  .wz { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 0 0 14px; padding: 0; list-style: none; color: var(--text-4); font-weight: 600; } .wz li { display: inline-flex; align-items: center; gap: 8px; } .wz i { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--wash); font-style: normal; font-size: 11.5px; font-weight: 700; } .wz .now { color: var(--text-1); } .wz .now i { background: var(--mark); color: var(--mark-fg); } .wz .past i { background: #1f9d6b; color: #fff; }
+  .pt { width: 100%; white-space: pre; overflow: auto; font-size: var(--text-sm); }
+  .src { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 14px; } .pz { display: flex; flex-direction: column; gap: 8px; } .pz.off { opacity: .45; } .pz > span { display: inline-flex; align-items: center; gap: 8px; font-weight: 620; } .pz textarea { border-radius: 16px; flex: 1; } .dz { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; margin-top: 30px; padding: 20px; border: 2px dashed var(--border-2); border-radius: 18px; text-align: center; cursor: pointer; transition: background .15s, border-color .15s; } .dz:hover, .dz.over { background: var(--wash-2); border-color: var(--border-3); } .dz input { position: absolute; inset: 0; opacity: 0; cursor: pointer; } .dz i { display: grid; place-items: center; width: 52px; height: 52px; margin-bottom: 9px; border-radius: 17px; background: var(--wash); color: var(--text-2); } .dz.got i { background: var(--success-soft); color: var(--success); } .dz b { overflow-wrap: anywhere; } .dz small { color: var(--text-4); } @media (max-width: 640px) { .src { grid-template-columns: minmax(0, 1fr); } .dz { margin-top: 0; } }
+  .opts { margin-top: 8px; gap: 8px; } .wrap { flex-wrap: wrap; }
+  .cfg { display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center; margin-bottom: 10px; }
+  .f { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+  .lb { color: var(--text-3); font-size: var(--text-sm); white-space: nowrap; }
+  .sel { width: 210px; }
+  .tag { padding: 1px 8px; border-radius: 999px; background: var(--sel); color: var(--sel-fg); font-size: 11px; font-weight: 600; white-space: nowrap; }
+  .vals { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
+  .val { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border: 0; border-radius: 999px; background: var(--wash-2); color: var(--text-2); font: inherit; font-size: var(--text-sm); cursor: pointer; box-shadow: inset 0 0 0 1px var(--line-card); }
+  .val:hover { background: var(--wash); }
+  .val.closed { background: color-mix(in srgb, #1f9d6b 13%, transparent); color: #157a52; box-shadow: none; }
+  .val small { color: var(--text-4); font-variant-numeric: tabular-nums; }
+  .note { display: flex; gap: 7px; align-items: center; padding: 7px 10px; margin: 0 0 10px; border-radius: var(--radius-sm); background: var(--bg-3); }
+  .map { margin-bottom: 10px; border: 1px solid var(--border-1); border-radius: var(--radius-sm); }
+  .map summary { padding: 7px 11px; cursor: pointer; font-weight: 600; font-size: var(--text-sm); }
+  .map .warn { color: var(--error); font-weight: 600; }
+  .mgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 6px 14px; padding: 4px 11px 11px; }
+  .m { display: grid; grid-template-columns: minmax(0, 100px) minmax(0, 1fr); gap: 8px; align-items: center; }
+  .mh { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); color: var(--text-2); font-weight: 600; }
+  .stat.k-danger b { color: var(--error); } .stat.k-warn b { color: #b45309; } .stat.k-ok b { color: #157a52; }
+  .eff { display: flex; gap: 7px; align-items: center; margin: -2px 0 10px; color: var(--text-2); }
+  .kd { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; } .kd i { width: 8px; height: 8px; border-radius: 50%; background: var(--text-4); }
+  .kd.k-ok i { background: #1f9d6b; } .kd.k-warn i { background: #d97706; } .kd.k-accent i { background: var(--accent); } .kd.k-danger { color: var(--error); } .kd.k-danger i { background: var(--error); }
+  .st { display: inline-flex; align-items: center; gap: 6px; } .st i { width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
+  .wk { font-size: var(--text-sm); font-weight: 600; } .w-withdraw { color: #b45309; } .w-send_back { color: var(--accent); } .w-finish { color: #157a52; }
+  .er { color: var(--error); }
+  .foot { margin-top: 8px; }
+</style>

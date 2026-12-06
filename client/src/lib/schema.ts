@@ -3,8 +3,8 @@ import type { FieldDef } from '$lib/types';
 
 export type ColType = 'text' | 'number' | 'date' | 'boolean' | 'dropdown' | 'multiselect' | 'url' | 'user';
 export interface SchemaColumn { key?: string; label: string; type: ColType; required: boolean; options: string[]; help?: string | null; active: boolean }
-export interface Schema { columns: SchemaColumn[]; key_column: string | null; template_name: string | null; version: number; can_define?: boolean; can_edit?: boolean }
-export interface Template { id: number; name: string; description: string | null; columns: SchemaColumn[]; key_column: string | null; version: number; updated_by: string; updated_at: string }
+export interface Schema { columns: SchemaColumn[]; key_column: string | null; key_columns?: string[]; template_name: string | null; version: number; can_define?: boolean; can_edit?: boolean }
+export interface Template { id: number; name: string; description: string | null; columns: SchemaColumn[]; key_column: string | null; key_columns?: string[]; version: number; updated_by: string; updated_at: string }
 export interface Item {
   id: number; status: string; stage: string; work_id: number | null; work_open: boolean; owner: string | null; due_date: string | null; is_overdue: boolean;
   external_status?: string | null; external_checked_at?: string | null; external_checked_by?: string | null; external_note?: string | null;
@@ -13,7 +13,7 @@ export interface Item {
 }
 export interface Items {
   items: Item[]; total: number; truncated: boolean; counts: Record<string, number>; stages: Record<string, number>; overdue: number; statuses: Record<string, string>;
-  can_edit: boolean; can_define: boolean; schema_version: number;
+  can_edit: boolean; can_define: boolean; can_resync?: boolean; schema_version: number;
 }
 
 export const TYPES: { value: ColType; label: string; hint?: string }[] = [
@@ -39,17 +39,21 @@ export function draft(c: Partial<SchemaColumn> = {}, isKey = false): Draft {
   return { uid: ++uid, key: c.key, label: c.label ?? '', type: c.type ?? 'text', required: c.required ?? false,
     optText: (c.options ?? []).join('\n'), help: c.help ?? '', active: c.active ?? true, isKey };
 }
+/** The columns that together identify a row ("host,os" is two of them). */
+export const keyList = (key: string | null | undefined): string[] => (key ?? '').split(',').filter(Boolean);
 export function drafts(columns: SchemaColumn[], key: string | null): Draft[] {
-  return columns.map((c) => draft(c, !!key && (c.key === key || (!c.key && c.label === key))));
+  const keys = keyList(key);
+  // A proposed key is a label, which may itself hold a comma.
+  return columns.map((c) => draft(c, !!key && (c.key ? keys.includes(c.key) : c.label === key || keys.includes(c.label))));
 }
 /** What the API expects. Rows the user left completely blank are dropped; ``index`` maps errors back. */
 export function payload(rows: Draft[]) {
   const kept = rows.filter((r) => r.key || r.label.trim());
-  const k = kept.find((r) => r.isKey && r.active);
+  const ks = kept.filter((r) => r.isKey && r.active);
   return {
     columns: kept.map((r) => ({ ...(r.key ? { key: r.key } : {}), label: r.label.trim(), type: r.type, required: r.required,
       options: r.optText.split('\n').map((x) => x.trim()).filter(Boolean), help: r.help.trim() || null, active: r.active })),
-    key_column: k ? (k.key ?? k.label.trim()) : null,
+    key_column: ks.length ? ks.map((k) => k.key ?? k.label.trim()) : null,
     uids: kept.map((r) => r.uid),
   };
 }

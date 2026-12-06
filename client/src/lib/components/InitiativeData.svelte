@@ -9,6 +9,7 @@
   import Icon from './Icon.svelte';
   import Modal from './Modal.svelte';
   import PasteWizard from './PasteWizard.svelte';
+  import ResyncWizard from './ResyncWizard.svelte';
   import SchemaEditor from './SchemaEditor.svelte';
   import Select from './Select.svelte';
   import FilterMenu from './FilterMenu.svelte';
@@ -18,7 +19,7 @@
   import { STAGE, STAGES } from '$lib/explorer';
   import { ago, fmtDate, fmtDateTime, fmtValue, humanize } from '$lib/format';
   import type { GridColumn } from '$lib/grid';
-  import { drafts, draft, errorsByRow, payload, HAND_OPTIONS, toFieldDef, type Draft, type Item, type Items, type Schema, type Template } from '$lib/schema';
+  import { drafts, draft, errorsByRow, keyList, payload, HAND_OPTIONS, toFieldDef, type Draft, type Item, type Items, type Schema, type Template } from '$lib/schema';
   import { can, myTeams, personName, risksOn, session, teamOf, teamOptions, userOptions } from '$lib/session.svelte';
   import { toast } from '$lib/toast.svelte';
   import type { Application, AuditEvent, Page } from '$lib/types';
@@ -208,7 +209,8 @@
     return fmtValue(v);
   }
   function rowTitle(r: Item): string {
-    const key = schema?.key_column && r.attributes[schema.key_column] != null ? String(r.attributes[schema.key_column]) : null;
+    const parts = keyList(schema?.key_column).map((k) => r.attributes[k]).filter((v) => v !== null && v !== undefined && v !== '');
+    const key = parts.length ? parts.join(' · ') : null;
     const swci = r.application?.swci;
     if (key && swci) return `${key} · ${swci}`;
     return key || swci || `Row ${r.id}`;
@@ -219,6 +221,7 @@
   let colErrs = $state<Record<number, string>>({});
   let tplName = $state<string | null>(null);
   let paste = $state(false);
+  let resync = $state(false);
   function openSchema() { colErrs = {}; sf = { rows: schema?.columns.length ? drafts(schema.columns, schema.key_column) : [draft()], template: null, saveAs: '' }; }
   function applyTemplate(tid: string | null) {
     const t = templates.find((x) => String(x.id) === tid);
@@ -288,6 +291,7 @@
       {/if}
       {#if data.can_edit && active.length}
         <button class="btn sm" onclick={() => (paste = true)}><Icon name="upload" size={13} />Paste / upload</button>
+        {#if data.can_resync}<button class="btn sm" onclick={() => (resync = true)} title="Bring in a fresh extract from the source system: new rows, closed and reopened ones, and the SWCI work kept in line"><Icon name="refresh" size={13} />Resync</button>{/if}
         <button class="btn sm primary" onclick={() => openForm(null)}><Icon name="plus" size={13} />Add row</button>
       {/if}
     </div>
@@ -370,6 +374,10 @@
       <button class="btn" onclick={() => (hist = null)}>Close</button>
     {/snippet}
   </Modal>
+{/if}
+
+{#if resync && schema}
+  <ResyncWizard {base} {schema} {name} onclose={() => (resync = false)} ondone={() => { resync = false; load(); }} />
 {/if}
 
 {#if paste && schema}

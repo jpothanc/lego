@@ -105,8 +105,10 @@
     } catch (e) { fail(e); } finally { busy = false; }
   }
   function close() { if (step !== 'paste' && d && d.schema.version !== schema.version) ondone(); else onclose(); }
-  function pick(e: Event) { file = (e.target as HTMLInputElement).files?.[0] ?? null; }
-  function drop(e: DragEvent) { e.preventDefault(); file = e.dataTransfer?.files?.[0] ?? null; }
+  // A dropped or chosen file is read at once: straight to the preview.
+  function pick(e: Event) { file = (e.target as HTMLInputElement).files?.[0] ?? null; if (file) read(); }
+  function drop(e: DragEvent) { e.preventDefault(); file = e.dataTransfer?.files?.[0] ?? null; if (file) read(); }
+  const ignored = $derived(d ? d.headers.filter((h, i) => h.trim() && !mapping[i]) : []);
 
   let over = $state(false);
   const good = $derived(res ? res.summary.create + res.summary.update : 0);
@@ -117,7 +119,7 @@
 <Modal title={step === 'paste' ? 'Add rows in bulk' : step === 'columns' ? 'Check the columns' : 'Preview'} onclose={close} width={step === 'paste' ? 820 : 1000}>
   <ol class="wz">{#each fresh || step === 'columns' ? [['paste', 'Paste or upload'], ['columns', 'Check the columns'], ['preview', 'Preview and import']] : [['paste', 'Paste or upload'], ['preview', 'Preview and import']] as [k, label], i}{@const now = k === step || (k === 'preview' && step !== 'paste' && step !== 'columns')}<li class:now class:past={!now && ((k === 'paste' && step !== 'paste') || (k === 'columns' && step !== 'paste' && step !== 'columns'))}><i>{i + 1}</i>{label}</li>{/each}</ol>
   {#if step === 'paste'}
-    <p class="muted small">Copy a block from Excel, headers included, and paste it here. It needs a <b>SWCI</b> column. Up to 5,000 rows.
+    <p class="muted small">Drop an Excel file, or copy a block from Excel, headers included, and paste it here. It needs a <b>SWCI</b> column; columns this initiative doesn't have are left out. Up to 5,000 rows.
       {#if fresh}{canDefine ? 'The columns and their types will be proposed from your data.' : 'This initiative has no columns yet — ask an admin or a lead to set them up.'}{/if}</p>
     <div class="src">
       <label class="pz" class:off={!!file}><span><Icon name="copy" size={17} />Paste cells</span><textarea class="pt mono" bind:value={text} rows="10" placeholder={'SWCI\tHostname\tOS\tOwner\tDue date\nSWCI-1001\tsrv01\tRHEL7\tJane Doe\t31/03/2027'} disabled={!!file} aria-label="Paste cells"></textarea></label>
@@ -145,9 +147,9 @@
         <div class="sel"><Select size="sm" bind:value={stream} clearable placeholder="Stream if the SWCI has none" label="Stream" options={streams} onchange={preview} /></div>
       {/if}
     </div>
-    {#if addable.some((p) => !mapping[p.source])}
-      <div class="note small">Not in the schema: <b>{addable.filter((p) => !mapping[p.source]).map((p) => `${p.label} (${typeLabel(p.type)})`).join(', ')}</b>
-        <button class="btn sm" disabled={busy} onclick={addColumns}><Icon name="plus" size={12} />{addable.filter((p) => !mapping[p.source]).length === 1 ? 'Add as a column' : 'Add as columns'}</button></div>
+    {#if ignored.length}
+      <div class="note small"><Icon name="info" size={13} /><span>Only this initiative's columns are taken. Left out: <b>{ignored.join(', ')}</b>.</span>
+        {#if addable.some((p) => !mapping[p.source])}<button class="btn ghost sm" disabled={busy} onclick={addColumns} title={addable.filter((p) => !mapping[p.source]).map((p) => `${p.label} (${typeLabel(p.type)})`).join(', ')}><Icon name="plus" size={12} />{addable.filter((p) => !mapping[p.source]).length === 1 ? 'Add it as a column' : 'Add them as columns'}</button>{/if}</div>
     {/if}
     {#if res?.missing_required.length}<div class="note small">Required but not in your data: <b>{res.missing_required.join(', ')}</b>. New rows will be rejected without it.</div>{/if}
     <div class="scroll">

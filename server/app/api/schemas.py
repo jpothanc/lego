@@ -3,7 +3,7 @@ semantics are preserved: a field you don't send is a field you don't change."""
 from __future__ import annotations
 
 from datetime import date
-from typing import Any, Optional
+from typing import Any, Optional, Union
 
 from pydantic import BaseModel, Field
 
@@ -445,7 +445,7 @@ class Decision(Body):
 class SchemaIn(Body):
     """Columns of an initiative or template: {key?, label, type, required, options[], help, active}."""
     columns: list[dict[str, Any]] = []
-    key_column: Optional[str] = None
+    key_column: Optional[Union[str, list[str]]] = Field(None, description="Column key, or several that together identify a row")
     template_name: Optional[str] = None
     version: Optional[int] = None
 
@@ -454,7 +454,7 @@ class TemplateIn(Body):
     name: Optional[str] = None
     description: Optional[str] = None
     columns: Optional[list[dict[str, Any]]] = None
-    key_column: Optional[str] = None
+    key_column: Optional[Union[str, list[str]]] = Field(None, description="Column key, or several that together identify a row")
     from_template: Optional[int] = Field(None, description="Clone this template")
     from_initiative: Optional[int] = Field(None, description="Save this initiative's schema as a template")
     version: Optional[int] = None
@@ -486,6 +486,17 @@ class ItemsImport(Body):
     rows: list[list[str]]
     mapping: list[str] = Field(..., description="One target per column: attr.<key>, a built-in, or '' to ignore")
     existing: str = "update"
+    stream_id: Optional[int] = None
+    schema_version: int
+
+
+class ResyncIn(Body):
+    rows: list[list[str]]
+    mapping: list[str] = Field(..., description="One target per column: attr.<key>, application, owner, due_date, source_status, or ''")
+    key_columns: list[str] = Field([], description="Column keys that together identify a row; empty = the initiative's own")
+    closed_values: Optional[list[str]] = Field(None, description="Source status values that mean closed; omitted = recognised words")
+    missing: str = Field("keep", description="Rows in Lego the extract doesn't have: keep, or close")
+    headers: list[str] = Field([], description="The extract's headers: a Status column is taken as the source's status")
     stream_id: Optional[int] = None
     schema_version: int
 

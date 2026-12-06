@@ -81,7 +81,9 @@
     sel = near && !narrow() ? near.uid : null;
   }
   function setType(r: Draft, t: ColType) { r.type = t; if (NO_KEY.includes(t) && r.isKey) r.isKey = false; }
-  function setKey(r: Draft) { const on = !r.isKey; for (const x of rows) x.isKey = false; r.isKey = on; rows = [...rows]; }
+  // Several columns may identify a row together (e.g. host + port).
+  function setKey(r: Draft) { r.isKey = !r.isKey; rows = [...rows]; }
+  const keyCount = $derived(rows.filter((x) => x.isKey && x.active).length);
   function addChoice(r: Draft, text: string) { const c = choices(r); for (const t of text.split(/[\r\n\t]+/).map((x) => x.trim())) if (t && !c.includes(t)) c.push(t); r.optText = c.join('\n'); choice = ''; }
   function choiceKey(e: KeyboardEvent, r: Draft) {
     if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); if (choice.trim()) addChoice(r, choice); }
@@ -140,7 +142,7 @@
         {#if missing(r)}<small class="need">Add at least one choice</small>{/if}</div>
     {/if}
     <div class="tgs">{@render toggle(r.isKey || r.required, 'Required', r.isKey ? 'Always, because it identifies the row' : 'A row can’t be saved without it', () => (r.required = !r.required), r.isKey)}
-      {@render toggle(r.isKey, 'Identifies the row', NO_KEY.includes(r.type) ? `Not possible for ${typeLabel(r.type).toLowerCase()}` : 'Unique; pasting the same value again updates that row', () => setKey(r), NO_KEY.includes(r.type))}</div>
+      {@render toggle(r.isKey, 'Identifies the row', NO_KEY.includes(r.type) ? `Not possible for ${typeLabel(r.type).toLowerCase()}` : keyCount > 1 && r.isKey ? 'Together with the other ID columns it identifies a row; pasting or resyncing the same values updates it' : keyCount && !r.isKey ? 'Add to the ID columns: the row is then identified by all of them together' : 'Unique; pasting or resyncing the same value updates that row', () => setKey(r), NO_KEY.includes(r.type))}</div>
     <label class="fd">Help text<input bind:value={r.help} maxlength="300" placeholder="Optional, shown under the field" /></label>
     <button type="button" class="rm" onclick={() => remove(r)}><Icon name={keepHidden && r.key ? 'eyeOff' : 'trash'} size={13} />{keepHidden && r.key ? 'Hide this column (its data is kept)' : 'Remove this column'}</button>
   </div>

@@ -66,7 +66,7 @@
       {#each d.items as t (t.id)}
         <div class="card t">
           <div><b>{t.name}</b>{#if t.description}<div class="muted small">{t.description}</div>{/if}</div>
-          <div class="cols">{#each t.columns as c}<span class="chip" class:accent={c.key === t.key_column} title="{typeLabel(c.type)}{c.required ? ', required' : ''}{c.key === t.key_column ? ', identifies a row' : ''}">{c.label}</span>{/each}</div>
+          <div class="cols">{#each t.columns as c}<span class="chip" class:accent={(t.key_columns ?? [t.key_column]).includes(c.key ?? '')} title="{typeLabel(c.type)}{c.required ? ', required' : ''}{(t.key_columns ?? [t.key_column]).includes(c.key ?? '') ? ', identifies a row' : ''}">{c.label}</span>{/each}</div>
           <div class="foot"><span class="muted small">{personName(t.updated_by)} · {ago(t.updated_at)}</span><span class="spacer"></span>
             {#if d.can_define}
               <button class="btn ghost sm" onclick={() => open(t)}>Edit</button><button class="btn ghost sm" onclick={() => open(t, true)}>Clone</button>

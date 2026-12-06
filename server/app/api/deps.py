@@ -34,6 +34,7 @@ from app.services.approval_service import ApprovalService
 from app.services.inbox import InboxService
 from app.services.work_service import WorkService
 from app.services.initiative_data import InitiativeData
+from app.services.initiative_resync import Resync
 from app.services.work_priority import WorkPriorities
 from app.services.explorer import Explorer
 from app.services.mailer import Mailer
@@ -71,6 +72,7 @@ class Services:
     inbox: InboxService = None
     work: WorkService = None
     idata: InitiativeData = None
+    resync: Resync = None
     prio: WorkPriorities = None
     explorer: Explorer = None
     scores: Scores = None
@@ -105,7 +107,7 @@ class Services:
                    evidence=EvidenceService(db, settings, risks),
                    directory=DirectoryService(db, settings),
                    approvals=ApprovalService(db, settings, risks), inbox=inbox,
-                   idata=idata, prio=prio, explorer=explorer, scores=scores, mailer=Mailer(db, settings, prio),
+                   idata=idata, resync=Resync(db, idata), prio=prio, explorer=explorer, scores=scores, mailer=Mailer(db, settings, prio),
                    work=WorkService(db, risks, lambda: ApprovalService(db, settings, risks), inbox))
 
 

@@ -1,0 +1,153 @@
+"""Resync an initiative with a fresh extract from the source system: match by key, add, close, reopen, update,
+and keep the SWCI leads' work in line with what the source says."""
+from tests.test_work_priority import DUE, RL, SW, _do, mails, w  # noqa: F401  (fixtures)
+from sqlalchemy import select
+
+from app.db.tables import work_priority
+from tests.conftest import as_user
+
+OUT = as_user("o.ther", ["user"])
+
+
+def _rows(w):
+    return {r["attributes"]["host"]: r for r in w["c"].get(w["I"] + "/items").json()["items"]}
+
+
+def _work(w, pid):
+    with w["db"].read() as conn:
+        return dict(conn.execute(select(work_priority).where(work_priority.c.id == pid)).mappings().first())
+
+
+def _sync(w, text, commit=False, h=RL, **kw):
+    c = w["c"]
+    d = c.post(w["I"] + "/items/paste", json={"text": text}, headers=h).json()
+    body = dict({"rows": d["rows"], "mapping": d["mapping"], "schema_version": d["schema"]["version"]}, **kw)
+    return c.post(w["I"] + "/resync/" + ("apply" if commit else "preview"), json=body, headers=h)
+
+
+def _setup(w):
+    """srv1 reported done and waiting for the external check, srv2 in progress, srv3 reported done,
+    srv4 done by hand, srv7 not in the extract."""
+    c, I, a = w["c"], w["I"], w["a"]["id"]
+    ids = {"srv1": w["row"]["id"]}
+    for h in ("srv2", "srv3", "srv4", "srv7"):
+        ids[h] = c.post(I + "/items", json={"application_id": a, "attributes": {"host": h, "os": "RHEL7"}}).json()["id"]
+    r = c.post(w["A"] + "/prioritise", headers=RL, json={"entries": [{"kind": "item", "ref_id": ids[h]} for h in ("srv1", "srv2", "srv3")],
+                                                          "due_date": DUE, "note": "Please"})
+    assert r.status_code == 201, r.text
+    pids = dict(zip(("srv1", "srv2", "srv3"), r.json()["ids"]))
+    assert _do(w, pids["srv1"], "report", {"status": "completed", "comment": "Rebuilt"}, SW).json()["status"] == "verify"
+    assert _do(w, pids["srv2"], "report", {"status": "in_progress"}, SW).status_code == 200
+    assert _do(w, pids["srv3"], "report", {"status": "completed", "comment": "Done too"}, SW).json()["status"] == "verify"
+    v = _rows(w)["srv4"]["version"]
+    assert c.patch(I + "/items/%d" % ids["srv4"], json={"status": "done", "version": v}).status_code == 200
+    return ids, pids
+
+
+FEED = ("Host\tOS\tSWCI\tState\n"
+        "srv1\tRHEL9\tAT-1\tClosed\n"
+        "srv2\tRHEL7\tAT-1\tRemediated\n"
+        "srv3\tRHEL7\tAT-1\tOpen\n"
+        "srv4\tRHEL7\tAT-1\tIn progress\n"
+        "srv5\tRHEL8\tAT-1\tOpen\n"
+        "srv6\tRHEL8\tNOPE-9\tOpen\n"
+        "SRV5\tRHEL8\tAT-1\tOpen")
+
+
+def test_preview_sorts_every_row_and_writes_nothing(w):
+    ids, pids = _setup(w)
+    r = _sync(w, FEED)
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["summary"] == {"new": 1, "closed": 2, "reopened": 2, "changed": 0, "unchanged": 0, "missing": 1, "error": 2, "total": 7}
+    assert d["effects"] == {"finish": 1, "withdraw": 1, "send_back": 1}
+    assert d["key_columns"] == ["host"] and not d["key_changed"] and d["has_status"]
+    assert {v["value"]: v["closed"] for v in d["status_values"]} == {"Open": False, "Closed": True, "Remediated": True, "In progress": False}
+    by = {(e["key"].split(" · ")[0], e["kind"]): e for e in d["results"]}
+    assert by[("srv1", "closed")]["work"] == "finish"
+    assert {"field": "attributes.os", "label": "OS", "old": "RHEL7", "new": "RHEL9"} in by[("srv1", "closed")]["changes"]
+    assert by[("srv2", "closed")]["work"] == "withdraw"
+    assert by[("srv3", "reopened")]["work"] == "send_back"
+    assert by[("srv4", "reopened")]["changes"] == [{"field": "status", "label": "Status", "old": "done", "new": "todo"}]
+    assert ("srv7", "missing") in by and ("srv5", "new") in by
+    errs = [e["errors"][0] for e in d["results"] if e["kind"] == "error"]
+    assert any("NOPE-9" in e for e in errs) and any("Same as row 5" in e for e in errs)
+    assert _rows(w)["srv1"]["attributes"]["os"] == "RHEL7" and _work(w, pids["srv2"])["state"] == "open"
+
+
+def test_apply_closes_reopens_adds_and_tells_the_swci_leads(w):
+    ids, pids = _setup(w)
+    r = _sync(w, FEED, commit=True, missing="close")
+    assert r.status_code == 200, r.text
+    assert r.json()["summary"]["closed"] == 2 and r.json()["summary"]["missing"] == 1
+    rows = _rows(w)
+    assert rows["srv1"]["status"] == "done" and rows["srv1"]["attributes"]["os"] == "RHEL9" and rows["srv1"]["external_status"] == "closed"
+    assert rows["srv1"]["external_note"] == "Source: Closed"
+    one = _work(w, pids["srv1"])
+    assert one["state"] == "done" and one["status"] == "completed"           # what the SWCI lead reported is kept
+    assert rows["srv2"]["status"] == "done" and _work(w, pids["srv2"])["state"] == "withdrawn"
+    three = _work(w, pids["srv3"])
+    assert three["state"] == "open" and three["status"] == "in_progress" and rows["srv3"]["external_status"] == "open"
+    assert rows["srv4"]["status"] == "todo" and rows["srv4"]["stage"] == "unprioritised"
+    assert rows["srv5"]["status"] == "todo" and rows["srv5"]["application"]["swci"] == "AT-1"
+    assert "srv6" not in rows
+    assert rows["srv7"]["status"] == "done" and rows["srv7"]["external_note"] == "Not in the source extract any more"
+    told = [n for n in w["c"].get("/api/v1/inbox", headers=SW).json()["items"] if "resynced" in n["title"]]
+    assert len(told) == 1 and "still open in the source system: sent back" in told[0]["title"]
+    assert "1 item closed in the source system: done" in told[0]["body"] and "taken back" in told[0]["body"]
+    last = _sync(w, FEED).json()
+    assert last["last"]["by"] and last["last"]["counts"]["new"] == 1
+    # Run again: everything already matches the source.
+    again = last["summary"]
+    assert again["new"] == again["closed"] == again["reopened"] == 0 and again["unchanged"] == 5
+
+
+def test_several_columns_identify_a_row_and_the_initiative_keeps_them(w):
+    c = w["c"]
+    s = c.get(w["I"] + "/schema").json()
+    assert s["key_columns"] == ["host"]
+    feed = "Host\tOS\tSWCI\nsrv1\tRHEL7\tAT-1\nsrv1\tRHEL8\tAT-1"
+    d = _sync(w, feed, key_columns=["host", "os"]).json()
+    assert d["key_changed"] and d["summary"]["unchanged"] == 1 and d["summary"]["new"] == 1 and d["key_label"] == "Host + OS"
+    assert _sync(w, feed, commit=True, key_columns=["host", "os"]).status_code == 200
+    s = c.get(w["I"] + "/schema").json()
+    assert s["key_columns"] == ["host", "os"] and s["key_column"] == "host,os"
+    assert sorted((r["attributes"]["host"], r["attributes"]["os"]) for r in _rows_list(w)) == [("srv1", "RHEL7"), ("srv1", "RHEL8")]
+    # Now the old single key can't identify rows any more.
+    bad = _sync(w, feed, key_columns=["host"])
+    assert bad.status_code == 422 and "repeat" in bad.json()["error"]["details"][0]["message"]
+    # The schema editor takes several too.
+    assert c.put(w["I"] + "/schema", json={"version": s["version"], "columns": s["columns"], "key_column": ["Host", "os"]}).json()["key_column"] == "host,os"
+
+
+def test_a_row_with_a_bad_value_is_an_error_not_missing(w):
+    feed = "Host\tOS\tSWCI\nsrv1\tRHEL7\tNOPE-1"
+    d = _sync(w, feed).json()
+    assert d["summary"]["error"] == 1 and d["summary"]["missing"] == 0
+    e = d["results"][0]
+    assert e["kind"] == "error" and e["item_id"] == w["row"]["id"] and e["swci"] == "AT-1"
+
+
+def _rows_list(w):
+    return w["c"].get(w["I"] + "/items").json()["items"]
+
+
+def test_who_may_resync_and_what_is_checked(w):
+    feed = "Host\tOS\tSWCI\nsrv9\tRHEL7\tAT-1"
+    assert _sync(w, feed, h=OUT).status_code == 403
+    assert _sync(w, feed, key_columns=["nope"]).status_code == 422
+    nokey = _sync(w, "OS\tSWCI\nRHEL7\tAT-1")
+    assert nokey.status_code == 422 and "Host" in nokey.json()["error"]["message"]
+    assert _sync(w, feed, missing="delete").status_code == 422
+    assert _sync(w, feed, schema_version=99).status_code == 409
+
+
+def test_a_status_column_of_unknown_words_is_the_sources_status(w):
+    c = w["c"]
+    text = "Host\tOS\tSWCI\tStatus\nsrv1\tRHEL7\tAT-1\tDecommissioned"
+    d = c.post(w["I"] + "/items/paste", json={"text": text}).json()
+    assert d["mapping"][3] == ""          # not Lego statuses, so a plain paste doesn't claim it
+    p = c.post(w["I"] + "/resync/preview", json={"rows": d["rows"], "mapping": d["mapping"], "headers": d["headers"],
+                                                 "schema_version": d["schema"]["version"]}).json()
+    assert p["mapping"][3] == "source_status" and p["summary"]["closed"] == 1
+    assert p["status_values"] == [{"value": "Decommissioned", "count": 1, "closed": True}]

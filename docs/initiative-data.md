@@ -51,6 +51,26 @@ and rows. No code or database change is needed per schema.
 - Unique IDs are unique across the whole initiative, so pasting one that exists
   in a stream you can't see is reported as an error.
 
+- **Identifying columns:** one column, or several together (host + port), identify a row. Set them in
+  **Columns** (each one's *Identifies the row*) or while resyncing. Stored on the initiative as
+  `key_column` = `host,port` (migration 0042); a row is matched when all of them match, ignoring case.
+- **Resync** (`POST /initiatives/{id}/resync/preview` and `/apply`): bring in a fresh extract from the
+  source system. Paste or upload it, choose the identifying columns and which column is the
+  **status in the source**, and see what every row would do before anything changes:
+  - **New**: not in Lego yet, added (as done if the source already shows it closed).
+  - **Closed by source**: the row becomes done. SWCI work waiting for the external check is finished;
+    any other open work is **taken back** from the SWCI leads.
+  - **Reopened by source**: the source still shows it open. A report waiting for verify or sign-off goes
+    **back to the SWCI lead** as in progress; a done row without open work is not prioritised again.
+  - **Changed**: other values (columns, SWCI, owner, due date) are updated. Blank cells keep what is there.
+  - **Not in extract**: Lego rows the extract doesn't have. Keep them, or close them like the source did.
+  - **Errors**: rows that can't be used; the rest still can.
+  Which source values mean closed is recognised (closed, done, remediated, cancelled…) and can be flipped
+  per value in the preview. Each row records the source's status (`external_status`, `external_note`).
+  Apply writes everything in one transaction or nothing; each SWCI lead gets one notice saying what
+  happened to their work. Who: the initiative's leads, its stream's risk team and its assignees.
+  Code: `services/initiative_resync.py`, `components/ResyncWizard.svelte`, `tests/test_resync.py`.
+
 Code: `services/initiative_data.py`, `lib/schema.ts`,
 `components/{InitiativeData,SchemaEditor,PasteWizard}.svelte`,
 `tests/test_initiative_data.py`.

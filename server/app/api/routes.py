@@ -1262,6 +1262,18 @@ def import_items(iid: int, body: s.ItemsImport, svc: Services = Depends(services
     return svc.idata.import_rows(p, iid, body.model_dump(), commit=True)
 
 
+@router.post("/initiatives/{iid}/resync/preview", tags=["initiative data"],
+             summary="Compare a fresh source extract with the rows: new, closed, reopened, changed, missing (no writes)")
+def resync_preview(iid: int, body: s.ResyncIn, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.resync.run(p, iid, body.model_dump(), commit=False)
+
+
+@router.post("/initiatives/{iid}/resync/apply", tags=["initiative data"],
+             summary="Apply a resync in one transaction: add, update, close or reopen rows and take back or send back SWCI work")
+def resync_apply(iid: int, body: s.ResyncIn, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.resync.run(p, iid, body.model_dump(), commit=True)
+
+
 # ── prioritised work per application (SWCI) ───────────────────────────────
 
 @router.get("/work/contacts", tags=["work"], summary="SWCI leads, crew and email group of every application")

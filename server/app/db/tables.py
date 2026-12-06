@@ -299,7 +299,7 @@ schema_template = Table(
     Column("name", Unicode(160), nullable=False, unique=True),
     Column("description", Unicode(500)),
     Column("columns", UnicodeText, nullable=False),
-    Column("key_column", String(60)),
+    Column("key_column", String(400)),                # one column key, or several as "a,b"
     *_audit_cols(),
 )
 
@@ -307,7 +307,7 @@ initiative_schema = Table(
     "initiative_schema", metadata,
     Column("initiative_id", Integer, primary_key=True, autoincrement=False),
     Column("columns", UnicodeText, nullable=False),
-    Column("key_column", String(60)),                 # unique per row; re-pasting updates by it
+    Column("key_column", String(400)),                # unique per row ("a,b": together); re-pasting and resync match by it
     Column("template_name", Unicode(160)),            # where the copy came from (information only)
     *_audit_cols(),
 )
