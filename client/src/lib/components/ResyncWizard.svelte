@@ -20,12 +20,13 @@
   type Kind = 'new' | 'closed' | 'reopened' | 'changed' | 'unchanged' | 'missing' | 'error';
   interface Tab { name: string; rows: number; columns: number; matched: string[]; score: number; header_row: number; hidden: boolean }
   interface Read { headers: string[]; rows: string[][]; mapping: string[]; schema: Schema; targets: { key: string; label: string; required: boolean }[];
+    proposed?: { label: string; type: string; options: string[]; source: number }[];
     sheets?: Tab[]; sheet?: string; suggested?: string; wanted?: number }
   interface Change { field: string; label: string; old: any; new: any }
   interface Entry { row: number | null; kind: Kind; key: string; item_id: number | null; swci: string | null; stage: string | null; source_status: string | null; changes: Change[]; work: 'finish' | 'withdraw' | 'send_back' | null; errors: string[] }
   interface Result {
     summary: Record<Kind | 'total', number>; effects: { finish: number; withdraw: number; send_back: number }; results: Entry[];
-    status_values: { value: string; count: number; closed: boolean }[]; has_status: boolean; key_columns: string[]; key_label: string; key_changed: boolean;
+    status_values: { value: string; count: number; closed: boolean }[]; has_status: boolean; key_columns: string[]; key_label: string; key_changed: boolean; key_picked?: boolean; new_choices?: Record<string, string[]>;
     last: { at: string; by: string; counts: Record<string, number> } | null; mapping: string[];
   }
 
@@ -60,7 +61,7 @@
   let err = $state('');
   let over = $state(false);
 
-  const keyable = $derived(schema.columns.filter((c) => c.active && c.type !== 'multiselect' && c.type !== 'boolean'));
+  const keyable = $derived((d?.schema ?? schema).columns.filter((c) => c.active && c.type !== 'multiselect' && c.type !== 'boolean'));
   const keyOpts = $derived(keyable.map((c) => ({ value: c.key!, label: c.label })));
   const streams = $derived(teamOptions().filter((o) => can('risk.read_all') || myTeams.ids.includes(Number(o.value))));
   const statusCol = $derived(mapping.findIndex((m) => m === TARGET_SOURCE));
@@ -105,6 +106,7 @@
       if (n !== seq) return;
       res = r;
       if (auto) mapping = [...r.mapping];          // what Lego took the columns to be, e.g. a Status column of unknown words
+      if (!keys.length && r.key_columns.length) keys = [...r.key_columns];     // Lego found the column that identifies rows
       if (closedValues === null) closedValues = r.status_values.filter((v) => v.closed).map((v) => v.value);
       if (show && !r.summary[show]) show = null;
     } catch (e) { if (n === seq) { res = null; fail(e); } } finally { if (n === seq) checking = false; }
@@ -149,6 +151,22 @@
   function pick(e: Event) { file = (e.target as HTMLInputElement).files?.[0] ?? null; if (file) read(); }
   function drop(e: DragEvent) { e.preventDefault(); file = e.dataTransfer?.files?.[0] ?? null; if (file) read(); }
   const ignored = $derived(d ? d.headers.filter((h, i) => h.trim() && !mapping[i]) : []);
+  // Columns the extract has and the initiative doesn't (not its status column): offered as new columns.
+  const newCols = $derived((d?.proposed ?? []).filter((p) => !mapping[p.source]));
+  async function addNew() {
+    if (!d) return;
+    busy = true; err = '';
+    try {
+      const before = d.schema.columns, extra = newCols;
+      const s = await api.put<Schema>(base + '/schema', { version: d.schema.version, key_column: d.schema.key_column,
+        columns: [...before, ...extra.map((c) => ({ label: c.label, type: c.type, options: c.options }))] });
+      extra.forEach((c, i) => (mapping[c.source] = 'attr.' + s.columns[before.length + i].key));
+      d.schema = s; d.proposed = [];
+      auto = false;
+      toast(`${extra.length} column${extra.length === 1 ? '' : 's'} added to ${name}`, 'ok');
+      await preview();
+    } catch (e) { fail(e); } finally { busy = false; }
+  }
   const tabs = $derived(d?.sheets && d.sheets.length > 1 ? d.sheets : []);
   const tabHint = (t: Tab) => [d?.wanted ? `${t.matched.length} of ${d.wanted} columns` : `${t.columns} columns`, `${t.rows.toLocaleString()} rows`,
     t.name === d?.suggested ? 'best match' : '', t.hidden ? 'hidden' : ''].filter(Boolean).join(' · ');
@@ -190,7 +208,8 @@
           onchange={(v) => { if (v && v !== d?.sheet) read(v); }} /></div></div>{/if}
       <div class="f"><span class="lb">Identify rows by</span>
         <FilterMenu label="Columns" options={keyOpts} bind:selected={keys} onchange={preview} />
-        {#if res?.key_changed}<span class="tag" title="Saved on the initiative when you apply; later resyncs and pastes use it">new for this initiative</span>{/if}</div>
+        {#if res?.key_picked}<span class="tag" title="Every row of the extract has a different value here, and so do the rows already in Lego. Change it if it isn't what identifies a row. Kept on the initiative when you apply.">found by Lego</span>
+        {:else if res?.key_changed}<span class="tag" title="Saved on the initiative when you apply; later resyncs and pastes use it">new for this initiative</span>{/if}</div>
       <div class="f"><span class="lb">Status in the source</span>
         <div class="sel"><Select size="sm" value={statusCol >= 0 ? String(statusCol) : null} clearable placeholder="No status column" label="Status in the source"
           options={d.headers.map((h, i) => ({ value: String(i), label: h }))}
@@ -202,6 +221,12 @@
         <div class="sel"><Select size="sm" bind:value={stream} clearable placeholder="The SWCI's stream" label="Stream" options={streams} onchange={preview} /></div></div>{/if}
     </div>
 
+    {#if newCols.length}
+      <p class="note small"><Icon name="plus" size={13} /><span>New in this extract: <b>{newCols.map((c) => c.label).join(', ')}</b>.
+        {schema.can_define ? 'Add them to bring their values in, or leave them out.' : 'Left out; a lead can add them as columns.'}</span>
+        {#if schema.can_define}<button class="btn sm" disabled={busy || checking} onclick={addNew}>{newCols.length === 1 ? 'Add as a column' : 'Add as columns'}</button>{/if}</p>
+    {/if}
+    {#if res?.new_choices && Object.keys(res.new_choices).length}<div class="note small"><Icon name="plus" size={13} /><span>New choices, added to the column when you apply: {Object.entries(res.new_choices).map(([c, v]) => `${c}: ${v.slice(0, 8).join(', ')}${v.length > 8 ? ` +${v.length - 8} more` : ''}`).join(' · ')}</span></div>{/if}
     {#if res?.has_status && res.status_values.length}
       <div class="vals"><span class="lb" title="Click a value to move it between open and closed">Source values</span>
         {#each res.status_values as v}<button type="button" class="val" class:closed={isClosed(v.value)} onclick={() => flip(v.value)} title={isClosed(v.value) ? 'Means closed. Click if it means still open' : 'Means still open. Click if it means closed'}>

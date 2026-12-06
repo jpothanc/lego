@@ -59,6 +59,13 @@ and rows. No code or database change is needed per schema.
 - Unique IDs are unique across the whole initiative, so pasting one that exists
   in a stream you can't see is reported as an error.
 
+- **First load without a template:** create an initiative and drop the extract. Lego asks which tab, then
+  **Choose the columns**: every column of the sheet with Lego's guess of its type and examples. Take them
+  **as they are**, or tick the ones you need; rename or retype any; say which column is the SWCI (required),
+  and which are Status, Owner or Due date (Lego's own fields). A unique column is suggested to identify rows.
+  Optionally save the columns as a template. Types are guessed carefully: version-like values stay text.
+- **New choices:** a value a Choice column doesn't have yet (a new environment in a later extract) is added to
+  the column instead of failing the row, for those who may change columns. The preview lists them first.
 - **Identifying columns:** one column, or several together (host + port), identify a row. Set them in
   **Columns** (each one's *Identifies the row*) or while resyncing. Stored on the initiative as
   `key_column` = `host,port` (migration 0042); a row is matched when all of them match, ignoring case.
@@ -73,6 +80,9 @@ and rows. No code or database change is needed per schema.
   - **Changed**: other values (columns, SWCI, owner, due date) are updated. Blank cells keep what is there.
   - **Not in extract**: Lego rows the extract doesn't have. Keep them, or close them like the source did.
   - **Errors**: rows that can't be used; the rest still can.
+  If the initiative keeps no identifying column, Resync picks one that is filled in and unique in the extract
+  and in Lego (and keeps it on apply); only when none is does it ask. Columns new in the extract are offered:
+  add them as columns, or leave them out.
   Which source values mean closed is recognised (closed, done, remediated, cancelled…) and can be flipped
   per value in the preview. Each row records the source's status (`external_status`, `external_note`).
   Apply writes everything in one transaction or nothing; each SWCI lead gets one notice saying what

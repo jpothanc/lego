@@ -151,3 +151,50 @@ def test_a_status_column_of_unknown_words_is_the_sources_status(w):
                                                  "schema_version": d["schema"]["version"]}).json()
     assert p["mapping"][3] == "source_status" and p["summary"]["closed"] == 1
     assert p["status_values"] == [{"value": "Decommissioned", "count": 1, "closed": True}]
+
+
+def test_without_a_kept_key_lego_finds_one(w):
+    """An initiative that keeps no identifying column: Lego picks the unique one, and keeps it once applied."""
+    c, I = w["c"], w["I"]
+    s = c.get(I + "/schema").json()
+    assert c.put(I + "/schema", json={"version": s["version"], "columns": s["columns"], "key_column": None}).status_code == 200
+    feed = "Host\tOS\tSWCI\nsrv1\tRHEL7\tAT-1\nsrv2\tRHEL7\tAT-1"       # OS repeats, Host doesn't
+    d = c.post(I + "/items/paste", json={"text": feed}).json()
+    body = {"rows": d["rows"], "mapping": d["mapping"], "schema_version": d["schema"]["version"]}
+    p = c.post(I + "/resync/preview", json=body).json()
+    assert p["key_columns"] == ["host"] and p["key_picked"] and p["key_changed"]
+    assert p["summary"]["unchanged"] == 1 and p["summary"]["new"] == 1
+    assert c.post(I + "/resync/apply", json=body).status_code == 200
+    assert c.get(I + "/schema").json()["key_columns"] == ["host"]
+    # Nothing unique: Lego asks.
+    s = c.get(I + "/schema").json()
+    c.put(I + "/schema", json={"version": s["version"], "columns": s["columns"], "key_column": None})
+    d = c.post(I + "/items/paste", json={"text": "OS\tSWCI\nRHEL7\tAT-1\nRHEL7\tAT-1"}).json()
+    r = c.post(I + "/resync/preview", json={"rows": d["rows"], "mapping": d["mapping"], "schema_version": d["schema"]["version"]})
+    assert r.status_code == 422 and "unique" in r.json()["error"]["message"]
+
+
+def test_a_new_choice_in_a_later_extract_is_added_not_an_error(w):
+    c, I = w["c"], w["I"]
+    s = c.get(I + "/schema").json()
+    cols = s["columns"] + [{"label": "Env", "type": "dropdown", "options": ["PROD", "UAT"]}]
+    assert c.put(I + "/schema", json={"version": s["version"], "columns": cols, "key_column": "host"}).status_code == 200
+    d = c.post(I + "/items/paste", json={"text": "Host\tOS\tSWCI\tEnv\nsrv1\tRHEL7\tAT-1\tuat2\nsrv9\tRHEL7\tAT-1\tProd"}).json()
+    body = {"rows": d["rows"], "mapping": d["mapping"], "schema_version": d["schema"]["version"]}
+    p = c.post(I + "/resync/preview", json=body).json()
+    assert p["summary"]["error"] == 0 and p["new_choices"] == {"Env": ["uat2"]}
+    assert c.get(I + "/schema").json()["columns"][-1]["options"] == ["PROD", "UAT"]       # a preview changes nothing
+    assert c.post(I + "/resync/apply", json=body).status_code == 200
+    assert c.get(I + "/schema").json()["columns"][-1]["options"] == ["PROD", "UAT", "uat2"]
+    rows = {r["attributes"]["host"]: r for r in c.get(I + "/items").json()["items"]}
+    assert rows["srv1"]["attributes"]["env"] == "uat2" and rows["srv9"]["attributes"]["env"] == "PROD"
+    # The same through a plain import.
+    d = c.post(I + "/items/paste", json={"text": "Host\tOS\tSWCI\tEnv\nsrv10\tRHEL7\tAT-1\tDR"}).json()
+    r = c.post(I + "/items/import", json={"rows": d["rows"], "mapping": d["mapping"], "schema_version": d["schema"]["version"]}).json()
+    assert r["summary"]["create"] == 1 and r["new_choices"] == {"Env": ["DR"]}
+
+
+def test_versions_stay_text_when_columns_are_proposed():
+    from app.services.initiative_data import infer_column
+    assert infer_column("Version", ["8.6", "8.10", "7.9"])["type"] == "text"
+    assert infer_column("Cores", ["4", "8", "16"])["type"] == "number"

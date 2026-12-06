@@ -4,20 +4,19 @@
   import { api, ApiError } from '$lib/api';
   import Icon from './Icon.svelte';
   import Modal from './Modal.svelte';
-  import SchemaEditor from './SchemaEditor.svelte';
   import Select from './Select.svelte';
-  import { drafts, errorsByRow, payload, typeLabel, type Draft, type Schema, type SchemaColumn } from '$lib/schema';
+  import { TYPES, typeLabel, type ColType, type Schema, type SchemaColumn } from '$lib/schema';
   import { can, myTeams, teamOptions } from '$lib/session.svelte';
   import { toast } from '$lib/toast.svelte';
 
-  let { base, schema, canDefine, onclose, ondone }:
-    { base: string; schema: Schema; canDefine: boolean; onclose: () => void; ondone: () => void } = $props();
+  let { base, schema, canDefine, name = '', onclose, ondone }:
+    { base: string; schema: Schema; canDefine: boolean; name?: string; onclose: () => void; ondone: () => void } = $props();
 
-  type Proposed = SchemaColumn & { source: number };
+  type Proposed = SchemaColumn & { source: number; unique?: boolean };
   interface Tab { name: string; rows: number; columns: number; matched: string[]; score: number; header_row: number; hidden: boolean; headers?: string[] }
   interface Read { headers: string[]; rows: string[][]; mapping: string[]; proposed: Proposed[]; proposed_key: string | null; schema: Schema; targets: { key: string; label: string; required: boolean }[];
     sheets?: Tab[]; sheet?: string; suggested?: string; wanted?: number }
-  interface Result { summary: Record<string, number>; results: { row: number; action: string; errors: string[] }[]; missing_required: string[] }
+  interface Result { summary: Record<string, number>; results: { row: number; action: string; errors: string[] }[]; missing_required: string[]; new_choices?: Record<string, string[]> }
 
   let step = $state<'paste' | 'tab' | 'columns' | 'preview'>('paste');
   let text = $state('');
@@ -25,9 +24,16 @@
   let hasHeader = $state(true);
   let d = $state<Read | null>(null);
   let mapping = $state<string[]>([]);
-  let cols = $state<Draft[]>([]);
-  let colErrs = $state<Record<number, string>>({});
-  let sources: Record<number, number> = {};          // draft uid → pasted column
+  // First load into an initiative without columns: one line per column of the sheet. use: '' = a column of the
+  // initiative, or one of Lego's own fields. take: brought in at all.
+  type Use = '' | 'application' | 'status' | 'owner' | 'due_date';
+  interface Pick { source: number; header: string; label: string; type: ColType; options: string[]; take: boolean; key: boolean; use: Use; unique: boolean; sample: string[] }
+  let picks = $state<Pick[]>([]);
+  let pickErr = $state<Record<number, string>>({});
+  let saveTpl = $state(false);
+  let tplName = $state('');
+  const USES: { value: Use; label: string }[] = [{ value: '', label: 'A column' }, { value: 'application', label: 'The SWCI' },
+    { value: 'status', label: 'Status' }, { value: 'owner', label: 'Owner' }, { value: 'due_date', label: 'Due date' }];
   let existing = $state('update');
   let stream = $state<string | null>(null);
   let res = $state<Result | null>(null);
@@ -61,8 +67,14 @@
   async function advance() {
     if (!d) return;
     if (fresh) {
-      cols = drafts(d.proposed, d.proposed_key);
-      sources = Object.fromEntries(cols.map((c, i) => [c.uid, d!.proposed[i].source]));
+      const prop = new Map(d.proposed.map((p) => [p.source, p]));
+      picks = d.headers.map((h, i) => {
+        const p = prop.get(i);
+        const sample = [...new Set(d!.rows.map((r) => (r[i] ?? '').trim()).filter(Boolean))].slice(0, 3);
+        return { source: i, header: h, label: p?.label ?? h, type: (p?.type ?? 'text') as ColType, options: p?.options ?? [], take: !!h.trim(),
+          key: !!p && p.label === d!.proposed_key, use: (mapping[i] || '') as Use, unique: !!p?.unique, sample };
+      });
+      pickErr = {}; saveTpl = false; tplName = name ? `${name}` : '';
       step = 'columns';
     } else { step = 'preview'; await preview(); }
   }
@@ -77,18 +89,50 @@
   const nz = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, '');
   const isMatch = (t: Tab, h: string) => t.matched.some((m) => { const a = nz(m), b = nz(h); return a === b || (a.length >= 4 && b.length >= 4 && (a.includes(b) || b.includes(a))); });
 
+  const own = $derived(picks.filter((p) => p.take && !p.use));
+  const swciPick = $derived(picks.find((p) => p.take && p.use === 'application'));
+  const allTaken = $derived(picks.every((p) => p.take || !p.header.trim()));
+  const keyLabels = $derived(own.filter((p) => p.key).map((p) => p.label));
+  function setUse(p: Pick, u: Use) {
+    // Each of Lego's own fields comes from one column only.
+    if (u) for (const q of picks) if (q !== p && q.use === u) q.use = '';
+    p.use = u; if (u) { p.key = false; p.take = true; }
+    picks = [...picks];
+  }
+  function setType(p: Pick, t: ColType) {
+    p.type = t;
+    if ((t === 'dropdown' || t === 'multiselect') && !p.options.length) {
+      const vals = d!.rows.flatMap((r) => (t === 'multiselect' ? (r[p.source] ?? '').split(/[,;|\n]/) : [r[p.source] ?? ''])).map((x) => x.trim()).filter(Boolean);
+      p.options = [...new Map(vals.map((v) => [v.toLowerCase(), v])).values()].slice(0, 200);
+    }
+    if (t === 'boolean' || t === 'multiselect') p.key = false;
+    picks = [...picks];
+  }
+  function takeAllCols(on: boolean) { for (const p of picks) if (p.header.trim() && !(p.use === 'application')) p.take = on; picks = [...picks]; }
+  const iid = $derived(Number(base.split('/').pop()));
+
   async function saveColumns() {
-    if (!d) return;
-    busy = true; err = ''; colErrs = {};
-    const p = payload(cols);
+    if (!d || !swciPick) return;
+    busy = true; err = ''; pickErr = {};
+    const send = own;
     try {
-      const s = await api.put<Schema>(base + '/schema', { columns: p.columns, key_column: p.key_column, version: d.schema.version });
+      const s = await api.put<Schema>(base + '/schema', { version: d.schema.version, key_column: keyLabels.length ? keyLabels : null,
+        columns: send.map((p) => ({ label: p.label.trim() || p.header, type: p.type, options: p.options, required: false })) });
       // New columns come back in the order sent, so pair them up by position.
-      p.uids.forEach((u, i) => { if (sources[u] !== undefined) mapping[sources[u]] = 'attr.' + s.columns[i].key; });
-      adopt(s); step = 'preview';
+      mapping = picks.map((p) => (!p.take ? '' : p.use ? p.use : 'attr.' + s.columns[send.indexOf(p)].key));
+      adopt(s);
+      if (saveTpl && tplName.trim()) {
+        try { await api.post('/api/v1/schema-templates', { from_initiative: iid, name: tplName.trim() }); toast(`Saved as the template “${tplName.trim()}”`, 'ok'); }
+        catch (e) { toast('The columns are set up, but the template wasn’t saved: ' + (e instanceof ApiError ? e.message : String(e)), 'error', 7000); }
+      }
+      step = 'preview';
       await preview();
-    } catch (e) { if (e instanceof ApiError && Object.keys(e.fieldErrors).length) colErrs = errorsByRow(e.fieldErrors, p.uids); else fail(e); }
-    finally { busy = false; }
+    } catch (e) {
+      if (e instanceof ApiError && Object.keys(e.fieldErrors).length) {
+        for (const [f, m] of Object.entries(e.fieldErrors)) { const hit = /^columns\.(\d+)\./.exec(f); if (hit && send[Number(hit[1])]) pickErr[send[Number(hit[1])].source] = m; }
+        err = Object.values(e.fieldErrors)[0];
+      } else fail(e);
+    } finally { busy = false; }
   }
   function adopt(s: Schema) {
     d!.schema = s;
@@ -157,8 +201,8 @@
   {/if}
 {/snippet}
 
-<Modal title={step === 'paste' ? 'Add rows in bulk' : step === 'tab' ? 'Which tab?' : step === 'columns' ? 'Check the columns' : 'Preview'} onclose={close} width={step === 'paste' ? 820 : 1000}>
-  {@const flow = [['paste', 'Paste or upload'], ...(asked ? [['tab', 'Choose the tab']] : []), ...(fresh || step === 'columns' ? [['columns', 'Check the columns']] : []), ['preview', 'Preview and import']]}
+<Modal title={step === 'paste' ? 'Add rows in bulk' : step === 'tab' ? 'Which tab?' : step === 'columns' ? 'Choose the columns' : 'Preview'} onclose={close} width={step === 'paste' ? 820 : 1000}>
+  {@const flow = [['paste', 'Paste or upload'], ...(asked ? [['tab', 'Choose the tab']] : []), ...(fresh || step === 'columns' ? [['columns', 'Choose the columns']] : []), ['preview', 'Preview and import']]}
   {@const at = flow.findIndex(([k]) => k === step)}
   <ol class="wz">{#each flow as [k, label], i}<li class:now={i === at} class:past={i < at}><i>{i + 1}</i>{label}</li>{/each}</ol>
   {#if step === 'paste'}
@@ -185,10 +229,43 @@
     </div>
     {#if notTables.length}<p class="muted small">Not tables, so not offered: {notTables.join(', ')}.</p>{/if}
   {:else if step === 'columns' && d}
-    <p class="muted small">Found {d.rows.length.toLocaleString()} row{d.rows.length === 1 ? '' : 's'}. Adjust anything that looks wrong; you can change columns later too.
-      {#if mapping.some((m) => m)}Built in, so not listed: {mapping.flatMap((m, i) => (m ? [d!.headers[i]] : [])).join(', ')}.{/if}</p>
     {@render tabBar()}
-    <SchemaEditor bind:rows={cols} errors={colErrs} />
+    <p class="muted small">{d.rows.length.toLocaleString()} row{d.rows.length === 1 ? '' : 's'} and {picks.filter((p) => p.header.trim()).length} columns{d.sheet ? ` on ${d.sheet}` : ''}. This initiative has no columns yet: take them as they are, or choose the ones you need. You can change them later.</p>
+    <div class="note small take">
+      <span>Take</span>
+      <div class="seg" role="group" aria-label="Which columns to take">
+        <button type="button" class:on={allTaken} onclick={() => takeAllCols(true)}>Every column, as it is</button>
+        <button type="button" class:on={!allTaken} onclick={() => { if (allTaken) takeAllCols(false); }}>Choose the columns</button>
+      </div>
+      <span class="muted">{own.length} column{own.length === 1 ? '' : 's'} of the initiative{#if picks.some((p) => p.take && p.use)}, plus {picks.filter((p) => p.take && p.use).map((p) => USES.find((u) => u.value === p.use)?.label.replace('The ', '')).join(', ')} into Lego's own fields{/if}</span>
+    </div>
+    {#if !swciPick}<div class="note small warn"><Icon name="alert" size={13} /><span>Every row needs a SWCI. Under <b>Use as</b>, choose the column that holds it.</span></div>{/if}
+    <div class="cscroll">
+      <table class="cpick">
+        <thead><tr><th class="ck"><input type="checkbox" checked={allTaken} onchange={(e) => takeAllCols((e.target as HTMLInputElement).checked)} aria-label="Take every column" /></th>
+          <th>Column in the sheet</th><th>Use as</th><th>Name in Lego</th><th>Type</th><th title="Lego matches rows by it: dropping a later extract updates them instead of adding copies">Identifies a row</th><th>Examples</th></tr></thead>
+        <tbody>
+          {#each picks.filter((p) => p.header.trim()) as p (p.source)}
+            <tr class:off={!p.take} class:bad={!!pickErr[p.source]}>
+              <td class="ck"><input type="checkbox" bind:checked={p.take} disabled={p.use === 'application'} aria-label="Take {p.header}" /></td>
+              <td class="hd" title={p.header}>{p.header}</td>
+              <td class="us"><Select size="sm" value={p.use} label="Use {p.header} as" options={USES} onchange={(v) => setUse(p, (v ?? '') as Use)} /></td>
+              <td>{#if !p.use}<input class="nm" bind:value={p.label} disabled={!p.take} aria-label="Name in Lego for {p.header}" />{:else}<span class="muted">Lego's own field</span>{/if}</td>
+              <td class="ty">{#if !p.use}<Select size="sm" value={p.type} label="Type of {p.header}" options={TYPES.map((t) => ({ value: t.value, label: t.label }))} onchange={(v) => v && setType(p, v as ColType)} />{/if}</td>
+              <td class="ky">{#if !p.use && p.type !== 'boolean' && p.type !== 'multiselect'}<label class="kl"><input type="checkbox" bind:checked={p.key} disabled={!p.take} />{#if p.unique}<span class="uq" title="Every row has a different value">unique</span>{/if}</label>{/if}</td>
+              <td class="ex" title={p.sample.join(' · ')}>{p.sample.join(' · ')}</td>
+            </tr>
+            {#if pickErr[p.source]}<tr class="er"><td></td><td colspan="6">{pickErr[p.source]}</td></tr>{/if}
+          {/each}
+        </tbody>
+      </table>
+    </div>
+    {#if !keyLabels.length}<p class="muted small"><Icon name="info" size={12} /> No column identifies a row yet. Tick one (Lego suggests a unique one) so a later extract updates rows instead of adding copies; Resync can also find one then.</p>
+    {:else}<p class="muted small">Rows are identified by <b>{keyLabels.join(' + ')}</b>.</p>{/if}
+    {#if canDefine}
+      <div class="tpl row wrap"><label class="row small"><input type="checkbox" bind:checked={saveTpl} /> Also save these columns as a template</label>
+        {#if saveTpl}<input class="tn" bind:value={tplName} placeholder="Template name" aria-label="Template name" />{/if}</div>
+    {/if}
   {:else if d}
     {@render tabBar()}
     <div class="row wrap bar">
@@ -218,6 +295,7 @@
         {:else}<Icon name="info" size={13} /><span>Only this initiative's columns are taken. Left out: <b>{ignored.join(', ')}</b>.</span>{/if}
       </div>
     {/if}
+    {#if res?.new_choices && Object.keys(res.new_choices).length}<div class="note small"><Icon name="plus" size={13} /><span>New choices, added to the column when you import: {Object.entries(res.new_choices).map(([c, v]) => `${c}: ${v.slice(0, 8).join(', ')}${v.length > 8 ? ` +${v.length - 8} more` : ''}`).join(' · ')}</span></div>{/if}
     {#if res?.missing_required.length}<div class="note small">Required but not in your data: <b>{res.missing_required.join(', ')}</b>. New rows will be rejected without it.</div>{/if}
     <div class="scroll">
       <table>
@@ -248,7 +326,7 @@
     <button class="btn" onclick={close}>Cancel</button>
     {#if step === 'paste'}<button class="btn primary" disabled={busy || (!text.trim() && !file) || (fresh && !canDefine)} onclick={() => read()}>{busy ? 'Reading…' : 'Next'}</button>
     {:else if step === 'tab'}<button class="btn primary" disabled={busy || !choice} onclick={useTab}>{busy ? 'Reading…' : 'Use this tab'}</button>
-    {:else if step === 'columns'}<button class="btn primary" disabled={busy || !cols.some((c) => c.label.trim())} onclick={saveColumns}>{busy ? 'Saving…' : 'Create columns'}</button>
+    {:else if step === 'columns'}<button class="btn primary" disabled={busy || !swciPick || !own.length || (saveTpl && !tplName.trim())} onclick={saveColumns} title={!swciPick ? 'Choose the SWCI column first' : ''}>{busy ? 'Saving…' : `Set up ${own.length} column${own.length === 1 ? '' : 's'} and preview`}</button>
     {:else}<button class="btn primary" disabled={busy || !res || !good} onclick={run}>{importing ? 'Importing…' : busy ? 'Reading…' : `Import ${good.toLocaleString()} row${good === 1 ? '' : 's'}`}</button>{/if}
   {/snippet}
 </Modal>
@@ -262,6 +340,20 @@
   .tabpick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-bottom: 10px; }
   .tabpick .lb { color: var(--text-3); font-size: var(--text-sm); }
   .tsel { width: 320px; }
+  .warn { background: color-mix(in srgb, #d97706 12%, transparent); color: #92400e; }
+  .cscroll { overflow: auto; max-height: 44vh; border: 1px solid var(--border-1); border-radius: var(--radius-sm); margin-bottom: 8px; }
+  .cpick { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
+  .cpick th { position: sticky; top: 0; z-index: 1; background: var(--bg-2); text-align: left; padding: 6px 8px; font-weight: 600; white-space: nowrap; }
+  .cpick td { padding: 4px 8px; border-top: 1px solid var(--border-1); vertical-align: middle; }
+  .cpick tr.off td:not(.ck) { opacity: .45; }
+  .cpick tr.bad td { background: var(--error-soft); }
+  .cpick .ck { width: 30px; } .cpick .hd { font-weight: 600; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cpick .us { width: 140px; } .cpick .ty { width: 150px; } .cpick .ky { width: 110px; }
+  .cpick .ex { color: var(--text-3); max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nm { width: 100%; min-width: 120px; height: 28px; }
+  .kl { display: inline-flex; align-items: center; gap: 6px; }
+  .uq { padding: 0 6px; border-radius: 999px; background: var(--sel); color: var(--sel-fg); font-size: 10.5px; font-weight: 650; }
+  .tpl { gap: 10px; align-items: center; } .tn { width: 260px; height: 30px; }
   .picks { display: grid; gap: 8px; margin: 4px 0 10px; }
   .pick { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 11px; row-gap: 3px; align-items: center; padding: 11px 14px; border-radius: 14px; box-shadow: inset 0 0 0 1px var(--border-1); cursor: pointer; }
   .pick:hover { background: var(--wash-2); }

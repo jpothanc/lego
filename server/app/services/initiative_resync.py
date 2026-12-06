@@ -76,6 +76,26 @@ class Resync:
         ch = {c["field"]: c["new"] for c in json.loads(r["changes"] or "[]")}
         return {"at": r["at"].isoformat() + "Z", "by": r["actor"], "counts": ch}
 
+    @staticmethod
+    def _find_key(conn, iid: int, sch: dict, rows, mapping: list[str], defs: dict) -> list[str]:
+        """A column Lego can match rows by: every row of the extract has a value, no two the same, and the same holds for
+        the rows already here. Likely names (host, id, ref, number...) first."""
+        from app.services.initiative_data import KEY_HINT
+        have = [json.loads(r[0] or "{}") for r in conn.execute(select(initiative_item.c.attributes).where(initiative_item.c.initiative_id == iid))]
+        cands = []
+        for i, m in enumerate(mapping):
+            d = defs.get(m)
+            if not d or d.data_type not in ("text", "number", "url", "dropdown", "date", "user"):
+                continue
+            vals = [(r[i] if i < len(r) else "").strip().casefold() for r in rows if any((c or "").strip() for c in r)]
+            if not vals or not all(vals) or len(set(vals)) != len(vals):
+                continue
+            old = [str(a.get(d.field_key) or "").strip().casefold() for a in have]
+            if old and (not all(old) or len(set(old)) != len(old)):
+                continue
+            cands.append((not KEY_HINT.search(_norm(d.label)), d.data_type == "dropdown", i, d.field_key))
+        return [min(cands)[3]] if cands else []
+
     # ── preview / apply ─────────────────────────────────────────────
 
     def run(self, p: Principal, iid: int, body: dict, *, commit: bool) -> dict:
@@ -99,6 +119,7 @@ class Resync:
             self.idata._need_schema(sch)
             if sch["version"] != body.get("schema_version"):
                 raise Conflict("The columns changed while you were resyncing. Close this and start again.")
+            grown = self.idata._grow_choices(conn, p, iid, sch, mapping, rows)
             defs = {("attr." + d.field_key): d for d in _defs(sch["columns"]) if d.active}
             labels = {c["key"]: c["label"] for c in sch["columns"]}
             used = [m for m in mapping if m]
@@ -110,8 +131,14 @@ class Resync:
             # What identifies a row: what was asked, else what the initiative keeps.
             want = [str(k) for k in (body.get("key_columns") or key_cols(sch["key_column"]))]
             want = list(dict.fromkeys(want))
+            picked = False
             if not want:
-                raise ValidationFailed("Choose the column (or columns) that identify a row.", [field_error("key_columns", "required")])
+                # Nothing kept yet: the first matched column that is filled in and unique, in the extract and in Lego.
+                want = self._find_key(conn, iid, sch, rows, mapping, defs)
+                picked = bool(want)
+            if not want:
+                raise ValidationFailed("No column of the extract is unique on its own. Choose the columns that together identify a row.",
+                                       [field_error("key_columns", "required")])
             if len(want) > MAX_KEYS:
                 raise ValidationFailed("At most %d columns can identify a row." % MAX_KEYS, [field_error("key_columns", "too many")])
             for k in want:
@@ -320,13 +347,15 @@ class Resync:
             order = {k: i for i, k in enumerate(("error", "closed", "reopened", "new", "changed", "missing", "unchanged"))}
             out.sort(key=lambda e: (order[e["kind"]], e["row"] or 10 ** 9))
             return {"summary": summary, "effects": effects, "mapping": mapping, "results": out, "status_values": status_values, "has_status": si is not None,
-                    "key_columns": want, "key_label": key_text, "key_changed": key_changed, "missing": missing_mode,
+                    "key_columns": want, "key_label": key_text, "key_changed": key_changed, "key_picked": picked, "new_choices": grown, "missing": missing_mode,
                     "last": self.last(conn, iid), "committed": commit}
 
     # ── writing ──────────────────────────────────────────────────────
 
     def _write(self, conn, p: Principal, iid: int, sch: dict, kc: str, key_changed: bool, inserts, updates, open_work, summary, effects) -> None:
         now = utcnow()
+        if sch.get("_grown"):
+            self.idata._save_choices(conn, p, iid, sch)
         if key_changed:
             # The initiative keeps the new key; rows get their values under it (refuses if anything wouldn't fit).
             self.idata._migrate_rows(conn, p, iid, sch, sch["columns"], kc)

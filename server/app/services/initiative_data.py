@@ -274,13 +274,16 @@ def _is_date(v: str) -> bool:
         return False
 
 
+TEXT_NAMES = re.compile(r"(version|release|build|patch|code|ref|id$|^id|number|no$|zip|postcode|phone|account|serial)")
+
+
 def infer_column(label: str, values: list[str]) -> dict:
     vals = [v for v in values if v]
     typ, opts = "text", []
     if vals:
         if all(v.lower() in ("yes", "no", "true", "false", "y", "n") for v in vals):
             typ = "boolean"
-        elif all(_is_num(v) for v in vals):
+        elif all(_is_num(v) for v in vals) and not TEXT_NAMES.search(_norm(label)):     # 8.10 is a version, not 8.1
             typ = "number"
         elif all(_is_date(v) for v in vals):
             typ = "date"
@@ -1110,6 +1113,7 @@ class InitiativeData:
             self._need_schema(sch)
             if sch["version"] != body["schema_version"]:
                 raise Conflict("The columns changed while you were importing. Close this and paste again.")
+            grown = self._grow_choices(conn, p, iid, sch, mapping, rows)
             defs = {("attr." + d.field_key): d for d in _defs(sch["columns"]) if d.active}
             used = [m for m in mapping if m]
             bad = [m for m in used if m not in defs and m not in BUILTINS]
@@ -1210,8 +1214,44 @@ class InitiativeData:
                 summary[action] += 1
                 results.append({"row": n + 1, "action": action, "errors": errors, "item_id": hit["id"] if hit else None})
             if commit:
+                if grown:
+                    self._save_choices(conn, p, iid, sch)
                 self._write_import(conn, p, iid, inserts, updates, kc)
-            return {"summary": summary, "results": results, "missing_required": missing, "committed": commit}
+            return {"summary": summary, "results": results, "missing_required": missing, "committed": commit, "new_choices": grown}
+
+    def _grow_choices(self, conn, p: Principal, iid: int, sch: dict, mapping: list[str], rows) -> dict[str, list[str]]:
+        """A later extract brings a choice the column doesn't have yet (Environment: UAT2): rather than reject those rows,
+        the choice is added to the column, for those who may change columns. Changes ``sch`` in place; {label: [new]}."""
+        cols = {"attr." + c["key"]: c for c in sch["columns"] if c.get("active", True) and c["type"] in ("dropdown", "multiselect")}
+        hits = [(i, cols[m]) for i, m in enumerate(mapping) if m in cols]
+        if not hits or not can_define(conn, p, iid):
+            return {}
+        out: dict[str, list[str]] = {}
+        for i, c in hits:
+            known = {o.lower() for o in c.get("options") or []}
+            new: list[str] = []
+            for r in rows:
+                v = (r[i] if i < len(r) else "").strip()
+                for part in (re.split(r"[,;|\n]", v) if c["type"] == "multiselect" else [v]):
+                    part = part.strip()
+                    if part and part.lower() not in known and len(part) <= 200 and len(known) < 500:
+                        known.add(part.lower())
+                        new.append(part)
+            if new:
+                c["options"] = list(c.get("options") or []) + new
+                out[c["label"]] = new
+        if out:
+            sch["_grown"] = True
+        return out
+
+    def _save_choices(self, conn, p: Principal, iid: int, sch: dict) -> None:
+        cols = [{k: v for k, v in c.items()} for c in sch["columns"]]
+        if not conn.execute(update(initiative_schema).where(initiative_schema.c.initiative_id == iid, initiative_schema.c.version == sch["version"])
+                            .values(columns=json.dumps(cols), version=sch["version"] + 1, updated_at=utcnow(), updated_by=p.user_id)).rowcount:
+            raise Conflict("The columns changed meanwhile. Nothing was saved; start again.")
+        audit.write(conn, actor=p.user_id, entity_type="initiative", entity_id=iid, action="schema_changed", reason="New choices from imported data",
+                    changes=[{"field": c["label"], "old": None, "new": "choices: %s" % ", ".join(c["options"])} for c in cols if c["type"] in ("dropdown", "multiselect")])
+        sch["version"] += 1
 
     def _write_import(self, conn, p: Principal, iid: int, inserts, updates, kc) -> None:
         now = utcnow()

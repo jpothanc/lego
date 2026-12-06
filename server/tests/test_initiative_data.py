@@ -205,18 +205,24 @@ def test_repaste_updates_and_bad_rows_are_reported(w):
     _schema(w)
     _import(w, "Hostname\tOS\tCores\nh1\tRHEL7\t4\nh2\tRHEL7\t4")
     text = "Hostname\tOS\tCores\nH1\tRHEL8\t\nh2\tRHEL7\t4\nh3\tRHEL9\t1\nh4\tRHEL8\tmany\nh5\tRHEL8\t2\nh5\tRHEL8\t2\n\tRHEL8\t2"
+    # Someone who can't change columns: RHEL9 isn't a choice of OS, so that row is an error.
+    mem = _import(w, text, commit=False, headers=MEM).json()
+    assert mem["summary"]["error"] == 4 and mem["new_choices"] == {}
+    # A lead or admin: the new choice is added to the column instead (a later extract mustn't fail on it).
     pre = _import(w, text, commit=False).json()
-    assert pre["summary"] == {"create": 1, "update": 1, "unchanged": 1, "skip": 0, "error": 4, "total": 7}
+    assert pre["summary"] == {"create": 2, "update": 1, "unchanged": 1, "skip": 0, "error": 3, "total": 7}
+    assert pre["new_choices"] == {"OS": ["RHEL9"]}
     assert "row 5" in pre["results"][5]["errors"][0] and not pre["committed"]
     assert _items(w)["total"] == 2                                                    # preview wrote nothing
     assert _import(w, text).json()["summary"] == pre["summary"]
     by = {i["attributes"]["hostname"].lower(): i for i in _items(w)["items"]}
-    assert set(by) == {"h1", "h2", "h5"} and by["h1"]["attributes"]["os"] == "RHEL8"
+    assert set(by) == {"h1", "h2", "h3", "h5"} and by["h1"]["attributes"]["os"] == "RHEL8"
     assert by["h1"]["attributes"]["cores"] == 4                                       # blank cell didn't overwrite
     assert _import(w, "Hostname\tOS\nh2\tRHEL8", existing="skip").json()["summary"]["skip"] == 1
     stale = w["c"].post(w["i"] + "/items/import", json={"rows": [["z"]], "mapping": ["attr.hostname"], "schema_version": 99})
     assert stale.status_code == 409
-    twice = w["c"].post(w["i"] + "/items/import", json={"rows": [["z", "y"]], "mapping": ["attr.hostname"] * 2, "schema_version": 1})
+    v = w["c"].get(w["i"] + "/schema").json()["version"]
+    twice = w["c"].post(w["i"] + "/items/import", json={"rows": [["z", "y"]], "mapping": ["attr.hostname"] * 2, "schema_version": v})
     assert twice.status_code == 422
 
 

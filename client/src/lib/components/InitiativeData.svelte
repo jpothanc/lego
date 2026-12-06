@@ -381,7 +381,7 @@
 {/if}
 
 {#if paste && schema}
-  <PasteWizard {base} {schema} canDefine={!!schema.can_define} onclose={() => (paste = false)} ondone={() => { paste = false; load(); }} />
+  <PasteWizard {base} {schema} {name} canDefine={!!schema.can_define} onclose={() => (paste = false)} ondone={() => { paste = false; load(); }} />
 {/if}
 
 {#if form}
