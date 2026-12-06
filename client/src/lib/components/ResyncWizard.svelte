@@ -60,6 +60,7 @@
   let checking = $state(false);
   let err = $state('');
   let over = $state(false);
+  let pasting = $state(false);      // dropping a file is the way; pasting cells only when asked for
 
   const keyable = $derived((d?.schema ?? schema).columns.filter((c) => c.active && c.type !== 'multiselect' && c.type !== 'boolean'));
   const keyOpts = $derived(keyable.map((c) => ({ value: c.key!, label: c.label })));
@@ -188,19 +189,25 @@
   ];
 </script>
 
-<Modal title="Resync with the source" onclose={close} width={step === 'load' ? 820 : 1180} feature="Initiative resync">
-  <ol class="wz">{#each [['load', 'Load the extract'], ['compare', 'Compare and apply']] as [k, label], i}<li class:now={k === step} class:past={k === 'load' && step === 'compare'}><i>{i + 1}</i>{label}</li>{/each}</ol>
+<Modal title="Resync with the source" onclose={close} width={step === 'load' ? (pasting ? 820 : 640) : 1180} feature="Initiative resync">
+  <ol class="wz">{#each [['load', 'Drop the extract'], ['compare', 'Compare and apply']] as [k, label], i}<li class:now={k === step} class:past={k === 'load' && step === 'compare'}><i>{i + 1}</i>{label}</li>{/each}</ol>
 
   {#if step === 'load'}
-    <p class="muted small">Paste or upload the latest extract from the source system, headers included. Lego matches each row to the rows of
-      <b>{name}</b>{#if keys.length} by <b>{keys.map((k) => schema.columns.find((c) => c.key === k)?.label ?? k).join(' + ')}</b>{/if},
+    <p class="muted small">Drop the latest extract from the source system. Lego matches each row to the rows of
+      <b>{name}</b>{#if keys.length}{' '}by <b>{keys.map((k) => schema.columns.find((c) => c.key === k)?.label ?? k).join(' + ')}</b>{/if},
       then shows what's new, what the source has closed or still has open, and what changed. Nothing changes until you apply.</p>
-    <div class="src">
-      <label class="pz" class:off={!!file}><span><Icon name="copy" size={17} />Paste cells</span><textarea class="pt mono" bind:value={text} rows="10" placeholder={'Hostname\tSWCI\tStatus\nsrv01\tSWCI-1001\tOpen\nsrv02\tSWCI-1001\tClosed'} disabled={!!file} aria-label="Paste cells"></textarea></label>
+    {#if !pasting}
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-      <label class="dz" class:got={!!file} class:over ondragover={(e) => { e.preventDefault(); over = true; }} ondragleave={() => (over = false)} ondrop={(e) => { over = false; drop(e); }}><input type="file" accept=".xlsx,.xlsm,.csv,.tsv,.txt" onchange={pick} /><i><Icon name={file ? 'check' : 'upload'} size={22} /></i><b>{file ? file.name : 'Drop the extract here'}</b><small>{file ? 'Click to choose another' : 'or click to choose Excel or CSV'}</small></label>
+      <label class="dz big" class:got={!!file} class:over ondragover={(e) => { e.preventDefault(); over = true; }} ondragleave={() => (over = false)} ondrop={(e) => { over = false; drop(e); }}><input type="file" accept=".xlsx,.xlsm,.csv,.tsv,.txt" onchange={pick} /><i><Icon name={file ? 'check' : 'upload'} size={24} /></i><b>{file ? file.name : 'Drop the latest extract here'}</b><small>{file ? (busy ? 'Reading…' : 'Click to choose another') : 'or click to choose an Excel or CSV file'}</small></label>
+    {:else}
+      <label class="pz"><span><Icon name="copy" size={17} />Paste cells</span><!-- svelte-ignore a11y_autofocus --><textarea class="pt mono" bind:value={text} rows="10" placeholder={'Hostname\tSWCI\tStatus\nsrv01\tSWCI-1001\tOpen\nsrv02\tSWCI-1001\tClosed'} aria-label="Paste cells" autofocus></textarea></label>
+    {/if}
+    <div class="row wrap opts">
+      {#if pasting}<label class="row small"><input type="checkbox" bind:checked={hasHeader} /> First row is headers</label>{/if}
+      <span class="spacer"></span>
+      {#if pasting}<button type="button" class="link small" onclick={() => { pasting = false; text = ''; }}><Icon name="upload" size={12} /> Drop a file instead</button>
+      {:else}<button type="button" class="link small" onclick={() => { pasting = true; file = null; err = ''; }}><Icon name="copy" size={12} /> Paste cells instead</button>{/if}
     </div>
-    <div class="row wrap opts"><label class="row small"><input type="checkbox" bind:checked={hasHeader} /> First row is headers</label><span class="spacer"></span>{#if file}<button class="btn ghost sm" onclick={() => (file = null)}>Clear the file</button>{/if}</div>
   {:else if d}
     <div class="cfg">
       {#if tabs.length}<div class="f"><span class="lb">From tab</span>
@@ -286,15 +293,15 @@
   {#snippet footer()}
     {#if step === 'compare'}<button class="btn" style="margin-right:auto" disabled={busy} onclick={() => { step = 'load'; err = ''; res = null; show = null; }}>Back</button>{/if}
     <button class="btn" onclick={close}>Cancel</button>
-    {#if step === 'load'}<button class="btn primary" disabled={busy || (!text.trim() && !file)} onclick={() => read()}>{busy ? 'Reading…' : 'Compare'}</button>
-    {:else}<button class="btn primary" disabled={busy || checking || !res || (!writes && !res.key_changed)} onclick={apply}>{applying ? 'Applying…' : checking ? 'Comparing…' : writes ? `Apply ${writes.toLocaleString()} change${writes === 1 ? '' : 's'}` : 'Apply'}</button>{/if}
+    {#if step === 'load' && pasting}<button class="btn primary" disabled={busy || (!text.trim() && !file)} onclick={() => read()}>{busy ? 'Reading…' : 'Compare'}</button>
+    {:else if step === 'load'}{:else}<button class="btn primary" disabled={busy || checking || !res || (!writes && !res.key_changed)} onclick={apply}>{applying ? 'Applying…' : checking ? 'Comparing…' : writes ? `Apply ${writes.toLocaleString()} change${writes === 1 ? '' : 's'}` : 'Apply'}</button>{/if}
   {/snippet}
 </Modal>
 
 <style>
   .wz { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 0 0 14px; padding: 0; list-style: none; color: var(--text-4); font-weight: 600; } .wz li { display: inline-flex; align-items: center; gap: 8px; } .wz i { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--wash); font-style: normal; font-size: 11.5px; font-weight: 700; } .wz .now { color: var(--text-1); } .wz .now i { background: var(--mark); color: var(--mark-fg); } .wz .past i { background: #1f9d6b; color: #fff; }
   .pt { width: 100%; white-space: pre; overflow: auto; font-size: var(--text-sm); }
-  .src { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 14px; } .pz { display: flex; flex-direction: column; gap: 8px; } .pz.off { opacity: .45; } .pz > span { display: inline-flex; align-items: center; gap: 8px; font-weight: 620; } .pz textarea { border-radius: 16px; flex: 1; } .dz { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; margin-top: 30px; padding: 20px; border: 2px dashed var(--border-2); border-radius: 18px; text-align: center; cursor: pointer; transition: background .15s, border-color .15s; } .dz:hover, .dz.over { background: var(--wash-2); border-color: var(--border-3); } .dz input { position: absolute; inset: 0; opacity: 0; cursor: pointer; } .dz i { display: grid; place-items: center; width: 52px; height: 52px; margin-bottom: 9px; border-radius: 17px; background: var(--wash); color: var(--text-2); } .dz.got i { background: var(--success-soft); color: var(--success); } .dz b { overflow-wrap: anywhere; } .dz small { color: var(--text-4); } @media (max-width: 640px) { .src { grid-template-columns: minmax(0, 1fr); } .dz { margin-top: 0; } }
+  .dz.big { margin-top: 0; min-height: 230px; } .src { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 14px; } .pz { display: flex; flex-direction: column; gap: 8px; } .pz.off { opacity: .45; } .pz > span { display: inline-flex; align-items: center; gap: 8px; font-weight: 620; } .pz textarea { border-radius: 16px; flex: 1; } .dz { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; margin-top: 30px; padding: 20px; border: 2px dashed var(--border-2); border-radius: 18px; text-align: center; cursor: pointer; transition: background .15s, border-color .15s; } .dz:hover, .dz.over { background: var(--wash-2); border-color: var(--border-3); } .dz input { position: absolute; inset: 0; opacity: 0; cursor: pointer; } .dz i { display: grid; place-items: center; width: 52px; height: 52px; margin-bottom: 9px; border-radius: 17px; background: var(--wash); color: var(--text-2); } .dz.got i { background: var(--success-soft); color: var(--success); } .dz b { overflow-wrap: anywhere; } .dz small { color: var(--text-4); } @media (max-width: 640px) { .src { grid-template-columns: minmax(0, 1fr); } .dz { margin-top: 0; } }
   .opts { margin-top: 8px; gap: 8px; } .wrap { flex-wrap: wrap; }
   .cfg { display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center; margin-bottom: 10px; }
   .f { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
@@ -321,4 +328,5 @@
   .wk { font-size: var(--text-sm); font-weight: 600; } .w-withdraw { color: #b45309; } .w-send_back { color: var(--accent); } .w-finish { color: #157a52; }
   .er { color: var(--error); }
   .foot { margin-top: 8px; }
+  .link { display: inline-flex; align-items: center; gap: 5px; border: 0; background: none; padding: 0; color: var(--accent); font: inherit; cursor: pointer; }
 </style>

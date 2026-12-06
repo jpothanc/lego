@@ -185,6 +185,7 @@
   async function takeAll() { allCols = true; await addColumns(); }
 
   let over = $state(false);
+  let pasting = $state(false);      // dropping a file is the way; pasting cells only when asked for
   const good = $derived(res ? res.summary.create + res.summary.update : 0);
   const list = $derived((res?.results ?? []).filter((r) => !onlyErrors || r.action === 'error').slice(0, 200));
   const ACTION: Record<string, string> = { create: 'Add', update: 'Update', unchanged: 'Same', skip: 'Skip', error: 'Error' };
@@ -201,19 +202,25 @@
   {/if}
 {/snippet}
 
-<Modal title={step === 'paste' ? 'Add rows in bulk' : step === 'tab' ? 'Which tab?' : step === 'columns' ? 'Choose the columns' : 'Preview'} onclose={close} width={step === 'paste' ? 820 : 1000}>
-  {@const flow = [['paste', 'Paste or upload'], ...(asked ? [['tab', 'Choose the tab']] : []), ...(fresh || step === 'columns' ? [['columns', 'Choose the columns']] : []), ['preview', 'Preview and import']]}
+<Modal title={step === 'paste' ? 'Add rows in bulk' : step === 'tab' ? 'Which tab?' : step === 'columns' ? 'Choose the columns' : 'Preview'} onclose={close} width={step === 'paste' ? (pasting ? 820 : 640) : 1000}>
+  {@const flow = [['paste', 'Drop the file'], ...(asked ? [['tab', 'Choose the tab']] : []), ...(fresh || step === 'columns' ? [['columns', 'Choose the columns']] : []), ['preview', 'Preview and import']]}
   {@const at = flow.findIndex(([k]) => k === step)}
   <ol class="wz">{#each flow as [k, label], i}<li class:now={i === at} class:past={i < at}><i>{i + 1}</i>{label}</li>{/each}</ol>
   {#if step === 'paste'}
-    <p class="muted small">Drop an Excel file, or copy a block from Excel, headers included, and paste it here. It needs a <b>SWCI</b> column; columns this initiative doesn't have are left out. Up to 5,000 rows.
+    <p class="muted small">{pasting ? 'Copy a block from Excel, headers included, and paste it here.' : 'Drop the Excel or CSV file; Lego finds the table, even on one of several tabs.'} It needs a <b>SWCI</b> column. Up to 5,000 rows.
       {#if fresh}{canDefine ? 'The columns and their types will be proposed from your data.' : 'This initiative has no columns yet — ask an admin or a lead to set them up.'}{/if}</p>
-    <div class="src">
-      <label class="pz" class:off={!!file}><span><Icon name="copy" size={17} />Paste cells</span><textarea class="pt mono" bind:value={text} rows="10" placeholder={'SWCI\tHostname\tOS\tOwner\tDue date\nSWCI-1001\tsrv01\tRHEL7\tJane Doe\t31/03/2027'} disabled={!!file} aria-label="Paste cells"></textarea></label>
+    {#if !pasting}
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-      <label class="dz" class:got={!!file} class:over ondragover={(e) => { e.preventDefault(); over = true; }} ondragleave={() => (over = false)} ondrop={(e) => { over = false; drop(e); }}><input type="file" accept=".xlsx,.xlsm,.csv,.tsv,.txt" onchange={pick} /><i><Icon name={file ? 'check' : 'upload'} size={22} /></i><b>{file ? file.name : 'Drop a file here'}</b><small>{file ? 'Click to choose another' : 'or click to choose Excel or CSV'}</small></label>
+      <label class="dz big" class:got={!!file} class:over ondragover={(e) => { e.preventDefault(); over = true; }} ondragleave={() => (over = false)} ondrop={(e) => { over = false; drop(e); }}><input type="file" accept=".xlsx,.xlsm,.csv,.tsv,.txt" onchange={pick} /><i><Icon name={file ? 'check' : 'upload'} size={24} /></i><b>{file ? file.name : 'Drop the Excel file here'}</b><small>{file ? (busy ? 'Reading…' : 'Click to choose another') : 'or click to choose an Excel or CSV file'}</small></label>
+    {:else}
+      <label class="pz"><span><Icon name="copy" size={17} />Paste cells</span><!-- svelte-ignore a11y_autofocus --><textarea class="pt mono" bind:value={text} rows="10" placeholder={'SWCI\tHostname\tOS\tOwner\tDue date\nSWCI-1001\tsrv01\tRHEL7\tJane Doe\t31/03/2027'} aria-label="Paste cells" autofocus></textarea></label>
+    {/if}
+    <div class="row wrap opts">
+      {#if pasting}<label class="row small"><input type="checkbox" bind:checked={hasHeader} /> First row is headers</label>{/if}
+      <span class="spacer"></span>
+      {#if pasting}<button type="button" class="link small" onclick={() => { pasting = false; text = ''; }}><Icon name="upload" size={12} /> Drop a file instead</button>
+      {:else}<button type="button" class="link small" onclick={() => { pasting = true; file = null; err = ''; }}><Icon name="copy" size={12} /> Paste cells instead</button>{/if}
     </div>
-    <div class="row wrap opts"><label class="row small"><input type="checkbox" bind:checked={hasHeader} /> First row is headers</label><span class="spacer"></span>{#if file}<button class="btn ghost sm" onclick={() => (file = null)}>Clear the file</button>{/if}</div>
   {:else if step === 'tab' && d}
     <p class="muted small"><b>{file?.name}</b> has {tables.length} tabs with a table. Which one holds the rows for this initiative?
       {#if d.suggested && d.wanted}Lego suggests <b>{d.suggested}</b>: it has the most of this initiative's {d.wanted} columns.{:else if d.suggested}Lego suggests <b>{d.suggested}</b>, the tab with the most data.{/if}</p>
@@ -324,8 +331,8 @@
   {#snippet footer()}
     {#if step !== 'paste'}<button class="btn" style="margin-right:auto" disabled={busy || (fresh && step === 'preview')} onclick={() => { step = asked && step !== 'tab' ? 'tab' : 'paste'; if (step === 'paste') asked = false; err = ''; res = null; }}>Back</button>{/if}
     <button class="btn" onclick={close}>Cancel</button>
-    {#if step === 'paste'}<button class="btn primary" disabled={busy || (!text.trim() && !file) || (fresh && !canDefine)} onclick={() => read()}>{busy ? 'Reading…' : 'Next'}</button>
-    {:else if step === 'tab'}<button class="btn primary" disabled={busy || !choice} onclick={useTab}>{busy ? 'Reading…' : 'Use this tab'}</button>
+    {#if step === 'paste' && pasting}<button class="btn primary" disabled={busy || (!text.trim() && !file) || (fresh && !canDefine)} onclick={() => read()}>{busy ? 'Reading…' : 'Next'}</button>
+    {:else if step === 'paste'}{:else if step === 'tab'}<button class="btn primary" disabled={busy || !choice} onclick={useTab}>{busy ? 'Reading…' : 'Use this tab'}</button>
     {:else if step === 'columns'}<button class="btn primary" disabled={busy || !swciPick || !own.length || (saveTpl && !tplName.trim())} onclick={saveColumns} title={!swciPick ? 'Choose the SWCI column first' : ''}>{busy ? 'Saving…' : `Set up ${own.length} column${own.length === 1 ? '' : 's'} and preview`}</button>
     {:else}<button class="btn primary" disabled={busy || !res || !good} onclick={run}>{importing ? 'Importing…' : busy ? 'Reading…' : `Import ${good.toLocaleString()} row${good === 1 ? '' : 's'}`}</button>{/if}
   {/snippet}
@@ -335,7 +342,7 @@
   .pt { width: 100%; white-space: pre; overflow: auto; font-size: var(--text-sm); }
   .wrap { flex-wrap: wrap; }
   .wz { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 0 0 14px; padding: 0; list-style: none; color: var(--text-4); font-weight: 600; } .wz li { display: inline-flex; align-items: center; gap: 8px; } .wz i { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--wash); font-style: normal; font-size: 11.5px; font-weight: 700; } .wz .now { color: var(--text-1); } .wz .now i { background: var(--mark); color: var(--mark-fg); } .wz .past i { background: #1f9d6b; color: #fff; }
-  .src { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 14px; } .pz { display: flex; flex-direction: column; gap: 8px; } .pz.off { opacity: .45; } .pz > span { display: inline-flex; align-items: center; gap: 8px; font-weight: 620; } .pz textarea { border-radius: 16px; flex: 1; } .dz { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; margin-top: 30px; padding: 20px; border: 2px dashed var(--border-2); border-radius: 18px; text-align: center; cursor: pointer; transition: background .15s, border-color .15s; } .dz:hover, .dz.over { background: var(--wash-2); border-color: var(--border-3); } .dz input { position: absolute; inset: 0; opacity: 0; cursor: pointer; } .dz i { display: grid; place-items: center; width: 52px; height: 52px; margin-bottom: 9px; border-radius: 17px; background: var(--wash); color: var(--text-2); } .dz.got i { background: var(--success-soft); color: var(--success); } .dz b { overflow-wrap: anywhere; } .dz small { color: var(--text-4); } @media (max-width: 640px) { .src { grid-template-columns: minmax(0, 1fr); } .dz { margin-top: 0; } }
+  .dz.big { margin-top: 0; min-height: 230px; } .src { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 14px; } .pz { display: flex; flex-direction: column; gap: 8px; } .pz.off { opacity: .45; } .pz > span { display: inline-flex; align-items: center; gap: 8px; font-weight: 620; } .pz textarea { border-radius: 16px; flex: 1; } .dz { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; margin-top: 30px; padding: 20px; border: 2px dashed var(--border-2); border-radius: 18px; text-align: center; cursor: pointer; transition: background .15s, border-color .15s; } .dz:hover, .dz.over { background: var(--wash-2); border-color: var(--border-3); } .dz input { position: absolute; inset: 0; opacity: 0; cursor: pointer; } .dz i { display: grid; place-items: center; width: 52px; height: 52px; margin-bottom: 9px; border-radius: 17px; background: var(--wash); color: var(--text-2); } .dz.got i { background: var(--success-soft); color: var(--success); } .dz b { overflow-wrap: anywhere; } .dz small { color: var(--text-4); } @media (max-width: 640px) { .src { grid-template-columns: minmax(0, 1fr); } .dz { margin-top: 0; } }
   .opts { margin-top: 8px; gap: 8px; }
   .tabpick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-bottom: 10px; }
   .tabpick .lb { color: var(--text-3); font-size: var(--text-sm); }
@@ -367,7 +374,7 @@
   .ph i { font-style: normal; padding: 1px 7px; border-radius: 6px; background: var(--wash-2); color: var(--text-3); font-size: 11.5px; }
   .ph i.m { background: var(--sel); color: var(--sel-fg); font-weight: 600; }
   .ph i.more { background: none; }
-  .link { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; cursor: pointer; }
+  .link { display: inline-flex; align-items: center; gap: 5px; border: 0; background: none; padding: 0; color: var(--accent); font: inherit; cursor: pointer; }
   .take .seg { display: inline-flex; padding: 3px; } .take .seg button { height: 26px; padding: 0 11px; font-size: var(--text-sm); }
   .bar { gap: 6px; margin-bottom: 8px; }
   .bar .chip { font: inherit; font-size: var(--text-sm); }
