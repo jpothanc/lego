@@ -47,6 +47,10 @@ class AuthSettings(BaseModel):
     dev_user_name: str = "Dev Admin"
     dev_roles: list[str] = ["admin"]
     dev_user_anywhere: bool = False     # tests only
+    # Password sign-in with Lego's own login names (Administration > Settings). On: whoever the gateway or
+    # dev mode says, people sign in with their login name and password. LEGO_AUTH_PASSWORDS=false turns it off on a server.
+    passwords: bool = False
+    session_hours: int = 12
 
     @property
     def bootstrap_admins(self) -> list[str]:
@@ -91,8 +95,20 @@ class FeatureSettings(BaseModel):
     risks: bool = False
 
 
+class ChaseSettings(BaseModel):
+    # Days overdue and not reported before the stream's leads are told. 0: never.
+    escalate_after: int = 0
+
+
+class SupportSettings(BaseModel):
+    # Where About and Help send people for support: a web page or an email address. Empty: no link.
+    url: str = ""
+
+
 class Settings(BaseModel):
     features: FeatureSettings = FeatureSettings()
+    support: SupportSettings = SupportSettings()
+    chase: ChaseSettings = ChaseSettings()
     database: DatabaseSettings = DatabaseSettings()
     auth: AuthSettings = AuthSettings()
     directory: DirectorySettings = DirectorySettings()
@@ -127,6 +143,8 @@ def load_settings(config_dir: Path | None = None) -> Settings:
     for env, key in (("LEGO_AUTH_MODE", "mode"), ("LEGO_DEV_USER", "dev_user")):
         if os.environ.get(env):
             auth[key] = os.environ[env]
+    if os.environ.get("LEGO_AUTH_PASSWORDS"):
+        auth["passwords"] = os.environ["LEGO_AUTH_PASSWORDS"].strip().lower() in ("1", "true", "yes", "on")
     if os.environ.get("LEGO_DEV_ROLES"):
         auth["dev_roles"] = [r.strip() for r in os.environ["LEGO_DEV_ROLES"].split(",") if r.strip()]
     if os.environ.get("LEGO_CORS_ORIGINS"):

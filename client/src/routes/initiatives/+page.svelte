@@ -16,9 +16,12 @@
   import SearchBox from '$lib/components/SearchBox.svelte';
   import Select from '$lib/components/Select.svelte';
   import { askConfirm } from '$lib/confirm.svelte';
-  import { fmtDate, relDays } from '$lib/format';
+  import { ago, fmtDate, relDays } from '$lib/format';
   import { isRiskMember, personName, reloadMeta, session } from '$lib/session.svelte';
   import { toast } from '$lib/toast.svelte';
+  import { copyOut } from '$lib/copy';
+  import { openMenu } from '$lib/menu.svelte';
+  import InitiativeCardDialog, { type CardTab } from '$lib/components/InitiativeCardDialog.svelte';
   import type { Initiative, InitiativeLink } from '$lib/types';
   import type { Template } from '$lib/schema';
 
@@ -227,6 +230,33 @@
     } catch (e) { toast(e instanceof ApiError ? e.message : String(e), 'error'); }
   }
 
+  async function setDone(ini: Initiative, done: boolean) {
+    try {
+      await api.post(`/api/v1/initiatives/${ini.id}/${done ? 'complete' : 'reopen'}`, { version: ini.version });
+      toast(done ? `${ini.name} marked complete` : `${ini.name} reopened`); tick++;
+    } catch (e) { toast(e instanceof ApiError ? e.message : String(e), 'error'); }
+  }
+  // Right-click a card: everything you may do with it. The stream's risk team edits; leads also clone and archive.
+  function cardMenu(e: MouseEvent, ini: Initiative) {
+    const manage = !!(ini.can_manage ?? canManage), edit = !!ini.can_edit || manage;
+    if (showArchived) {
+      openMenu(e, [manage && { label: 'Restore', icon: 'history', act: () => restore(ini) },
+        manage && { label: 'Delete forever…', icon: 'trash', danger: true, act: () => purge(ini) }], ini.name);
+      return;
+    }
+    const explorer = risksOn() ? `/risks?initiative=${ini.id}` : `/explorer?ini=${ini.id}`;
+    openMenu(e, [
+      { label: 'Open', icon: 'external', act: () => goto(`/initiatives/${ini.id}`) },
+      edit && { label: 'Edit…', icon: 'edit', act: () => startEdit(ini) },
+      edit && ini.status !== 'complete' && { label: ini.can_complete === false ? 'Mark complete (rows still open)' : 'Mark complete', icon: 'check', disabled: ini.can_complete === false, act: () => setDone(ini, true) },
+      edit && ini.status === 'complete' && { label: 'Reopen', icon: 'refresh', act: () => setDone(ini, false) },
+      manage && { label: 'Clone…', icon: 'layers', act: () => startClone(ini) },
+      { label: 'Open in Explorer', icon: 'search', sep: true, act: () => goto(explorer) },
+      { label: 'Copy name', icon: 'copy', act: () => copyOut(ini.name, 'Name') },
+      manage && { label: 'Archive…', icon: 'inbox', danger: true, sep: true, act: () => archive(ini) },
+    ], ini.name);
+  }
+
   function targetLabel(d: string | null) {
     if (!d) return null;
     const dt = new Date(d + 'T00:00:00');
@@ -234,6 +264,10 @@
   }
 
   const PREVIEW = 5;
+
+  // A card's numbers open in a dialog right here: SWCIs, crews, overdue.
+  let card = $state<{ ini: Initiative; tab: CardTab } | null>(null);
+  const openCard = (ini: Initiative, tab: CardTab) => (card = { ini, tab });
 
   // Risk leads / admins arrange the board; order is shared for everyone.
   const canArrange = $derived(canManage && !showArchived);
@@ -287,7 +321,7 @@
   }
 </script>
 
-<div class="page">
+<div class="page dense">
   <div class="page-head">
     <div>
       <h1>Initiatives</h1>
@@ -380,16 +414,16 @@
         {@const pct = ini.rows?.total ? Math.round(100 * ini.rows.done / ini.rows.total)
           : ini.total_count ? Math.round(100 * (ini.total_count - ini.open_count) / ini.total_count) : null}
         <article class="card col" class:done={ini.status === 'complete'} class:dragging={dragId === ini.id} class:drop-target={overId === ini.id && dragId !== ini.id} style="--c:{ini.color}"
-          draggable={canArrange} ondragstart={(e) => onDragStart(e, ini.id)} ondragover={(e) => onDragOver(e, ini.id)} ondragleave={() => onDragLeave(ini.id)} ondrop={(e) => onDrop(e, ini.id)} ondragend={onDragEnd}>
+          oncontextmenu={(e) => cardMenu(e, ini)} draggable={canArrange} ondragstart={(e) => onDragStart(e, ini.id)} ondragover={(e) => onDragOver(e, ini.id)} ondragleave={() => onDragLeave(ini.id)} ondrop={(e) => onDrop(e, ini.id)} ondragend={onDragEnd}>
           <div class="hd">
             <svg class="ring" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="20" /><circle class="v" cx="24" cy="24" r="20" pathLength="100" stroke-dasharray="{pct ?? 0} 100" class:nil={!pct} /><text x="24" y="28.5">{pct === null ? '–' : pct}</text></svg>
             <div class="tt">{#if showArchived}<strong>{ini.name}</strong>{:else}<a href={`/initiatives/${ini.id}`}><strong>{ini.name}</strong></a>{/if}
               <span class="chips"><em class="p{ini.priority}">{ini.priority_label}</em>{#if ini.status === 'complete'}<em class="ok">Closed</em>{/if}{#if isMine(ini)}<em class="me">Yours</em>{/if}{#if !session.me?.stream && (session.me?.streams?.length ?? 0) > 1}<em class="str"><i style="background:{streamName(ini.stream_id)?.color ?? 'var(--text-4)'}"></i>{streamName(ini.stream_id)?.name ?? 'Shared'}</em>{/if}</span></div>
-            {#if ini.can_manage ?? canManage}<div class="acts">
+            {#if (ini.can_manage ?? canManage) || ini.can_edit}<div class="acts">
               {#if showArchived}
-                <button title="Restore" aria-label="Restore {ini.name}" onclick={() => restore(ini)}><Icon name="history" size={15} /></button><button title="Delete forever" aria-label="Delete {ini.name} forever" onclick={() => purge(ini)}><Icon name="trash" size={15} /></button>
+                {#if ini.can_manage ?? canManage}<button title="Restore" aria-label="Restore {ini.name}" onclick={() => restore(ini)}><Icon name="history" size={15} /></button><button title="Delete forever" aria-label="Delete {ini.name} forever" onclick={() => purge(ini)}><Icon name="trash" size={15} /></button>{/if}
               {:else}
-                <button title="Edit" aria-label="Edit {ini.name}" onclick={() => startEdit(ini)}><Icon name="edit" size={15} /></button><button title="Clone" aria-label="Clone {ini.name}" onclick={() => startClone(ini)}><Icon name="layers" size={15} /></button><button title="Archive" aria-label="Archive {ini.name}" onclick={() => archive(ini)}><Icon name="inbox" size={15} /></button>
+                <button title="Edit" aria-label="Edit {ini.name}" onclick={() => startEdit(ini)}><Icon name="edit" size={15} /></button>{#if ini.can_manage ?? canManage}<button title="Clone" aria-label="Clone {ini.name}" onclick={() => startClone(ini)}><Icon name="layers" size={15} /></button><button title="Archive" aria-label="Archive {ini.name}" onclick={() => archive(ini)}><Icon name="inbox" size={15} /></button>{/if}
               {/if}</div>{/if}
           </div>
           {#if ini.note}<p class="note">{ini.note}</p>{/if}
@@ -399,8 +433,20 @@
             <div class="stages" aria-hidden="true">{#each STAGES as s}{@const n = ini.rows?.[s.value as keyof NonNullable<Initiative['rows']>] ?? 0}{#if n}<span style="--s:{s.color}; flex:{n}" title="{n} {s.label}"></span>{/if}{/each}</div>
             <div class="nums">{#each STAGES as s}{@const n = ini.rows?.[s.value as keyof NonNullable<Initiative['rows']>] ?? 0}{#if n}<span title="{n} {s.label}"><i style="background:{s.color}"></i><b>{n}</b> {s.label.toLowerCase()}</span>{/if}{/each}</div>
           {:else if !risksOn()}<p class="nil-rows">No rows yet. Open it to set up columns and add them.</p>{/if}
+          {#if !risksOn() && ini.rows?.total && ini.facts}{@const fx = ini.facts}
+            <div class="facts">
+              <button type="button" onclick={() => openCard(ini, 'rows')} title="{fx.swci_rows} rows, each naming a SWCI{fx.no_swci ? `; ${fx.no_swci} have none` : ''}. Click to see them."><span>Rows</span><b>{ini.rows.total}{#if fx.no_swci}<small class="warn">{fx.no_swci} no SWCI</small>{/if}</b></button>
+              <button type="button" onclick={() => openCard(ini, 'swcis')} title="{fx.swcis} different SWCIs behind the {ini.rows.total} rows. Click to see each one."><span>SWCIs</span><b>{fx.swcis}</b></button>
+              <button type="button" onclick={() => openCard(ini, 'crews')} title="{fx.crews} crews own these SWCIs. Click to see and change them."><span>Crews</span><b>{fx.crews || '–'}</b></button>
+              <button type="button" class:od={fx.overdue > 0} onclick={() => openCard(ini, 'overdue')} title="Open rows past their due date. Click to see them."><span>Overdue</span><b>{fx.overdue}</b></button>
+            </div>{/if}
           {#if risksOn()}<div class="nums">{#if ini.total_count}<span><b>{ini.open_count}</b> open risks</span>{#if ini.overdue_count}<span class="od"><b>{ini.overdue_count}</b> overdue</span>{/if}{:else}<span>No open risks on this focus yet</span>{/if}</div>
             {#each (ini.risks ?? []).slice(0, PREVIEW) as r (r.id)}<button type="button" class="risk" class:od={r.is_overdue} onclick={() => goto(`/risks/${r.id}`)}><span class="mono">{r.risk_key}</span><b>{r.title}</b><Badge kind="severity" code={r.severity_code} />{#if r.due_date}<small>{fmtDate(r.due_date)}{#if r.days_to_due != null} · {relDays(r.days_to_due)}{/if}</small>{/if}</button>{/each}{/if}
+          {#if ini.created_at || ini.facts?.last_activity}<div class="meta">
+            {#if ini.created_at}<span title="Created {fmtDate(ini.created_at)}{ini.created_by ? ` by ${personName(ini.created_by) || ini.created_by}` : ''}"><Icon name="flag" size={12} />Started {fmtDate(ini.created_at)}{#if ini.created_by}&nbsp;· {personName(ini.created_by) || ini.created_by}{/if}</span>{/if}
+            {#if ini.facts?.next_due}<span title="The next open row due">Next due {fmtDate(ini.facts.next_due)}</span>{/if}
+            {#if ini.facts?.last_activity}<span title="Last change to a row">Active {ago(ini.facts.last_activity)}</span>{/if}
+          </div>{/if}
           <div class="foot">
             {#if showArchived}<span>Archived{#if ini.archived_by} by {personName(ini.archived_by) || ini.archived_by}{/if}</span>
             {:else}<span class="who" class:on={!!ownersLabel(ini)}>{#if ownersLabel(ini)}<Icon name="user" size={13} />{ownersLabel(ini)}{:else}Nobody assigned{/if}</span>
@@ -424,6 +470,8 @@
   </Modal>
 {/if}
 
+{#if card}<InitiativeCardDialog ini={card.ini} tab={card.tab} onclose={() => (card = null)} onchanged={() => tick++} />{/if}
+
 {#snippet cloneTop()}{#if cloning}<CloneChoice id={cloning.id} bind:value={cloneData} />{/if}{/snippet}
 
 {#snippet pickColumns()}<div class="field">Columns<div class="mt"><Select value={template} onchange={(v) => (template = v)} clearable placeholder="Set up later, or copy a template…" options={templates.map((t) => ({ value: String(t.id), label: t.name, hint: `${t.columns.length} columns` }))} /></div></div>{/snippet}
@@ -431,18 +479,29 @@
 <style>
   .who.on { color: var(--text-1) !important; font-weight: 640; } .who.on :global(svg) { color: var(--mark); flex: none; }
   .chips .str { display: inline-flex; align-items: center; gap: 6px; } .chips .str i { width: 7px; height: 7px; border-radius: 50%; }
-  .page-head { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
+  .page-head { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; }
   .row.gap { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .row.gap :global(.sb) { flex: 1 1 220px; min-width: 180px; max-width: 300px; }
-  .filters { display: flex; flex-wrap: wrap; gap: 10px; margin: -2px 0 16px; align-items: center; } .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--c); } .mt { margin-top: 6px; }
-  .board { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 16px; } .board.saving { opacity: .85; pointer-events: none; }
-  .col { position: relative; display: flex; flex-direction: column; gap: 11px; padding: 18px; min-height: 216px; } .board.arranging .col { cursor: grab; } .col.dragging { opacity: .4; } .col.drop-target { background: var(--wash); } .col.done { opacity: .82; } .skeleton-col { min-height: 220px; }
-  .hd { display: flex; align-items: flex-start; gap: 14px; } .ring { flex: none; width: 50px; height: 50px; } .ring circle { fill: none; stroke: color-mix(in srgb, var(--c) 16%, var(--bg-3)); stroke-width: 5; } .ring .v { stroke: var(--c); stroke-linecap: round; transform: rotate(-90deg); transform-origin: center; transition: stroke-dasharray .6s cubic-bezier(.2, .8, .2, 1); } .ring .nil { stroke: none; } .ring text { font-family: var(--font-display); font-size: 13.5px; font-weight: 700; text-anchor: middle; fill: var(--text-1); }
-  .tt { flex: 1; min-width: 0; padding-top: 3px; } .tt a { color: inherit; text-decoration: none; } .tt a::after { content: ''; position: absolute; inset: 0; border-radius: inherit; } .tt strong { display: block; font-family: var(--font-display); font-size: 16px; font-weight: 650; letter-spacing: -.015em; line-height: 1.25; overflow-wrap: anywhere; } .tt a:hover strong { color: var(--accent); }
-  .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; } .chips em { padding: 2px 9px; border-radius: 999px; font-style: normal; font-size: 11px; font-weight: 650; background: var(--wash); color: var(--text-3); } .chips .p1 { background: var(--error-soft); color: var(--error); } .chips .p2 { background: var(--warning-soft); color: var(--warning); } .chips .ok { background: var(--success-soft); color: var(--success); } .chips .me { background: var(--sel); color: var(--sel-fg); }
-  .acts { position: relative; z-index: 1; display: flex; margin: -6px -8px 0 0; opacity: 0; transition: opacity .15s; } .col:hover .acts, .acts:focus-within { opacity: 1; } .acts button { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--text-4); cursor: pointer; } .acts button:hover { background: var(--wash); color: var(--text-1); }
-  .note { margin: 0; color: var(--text-3); line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; } .links { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 6px; } .lnk { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 999px; font-size: var(--text-sm); font-weight: 600; color: var(--text-2); background: var(--wash); text-decoration: none; } a.lnk:hover { color: var(--text-1); background: var(--bg-3); } .grow { flex: 1; }
-  .stages { display: flex; height: 8px; gap: 2px; border-radius: 6px; overflow: hidden; } .stages span { background: var(--s); min-width: 4px; } .nums { display: flex; flex-wrap: wrap; gap: 3px 13px; color: var(--text-3); font-size: var(--text-sm); } .nums span { display: inline-flex; align-items: center; gap: 5px; } .nums i { width: 7px; height: 7px; border-radius: 50%; } .nums b { color: var(--text-1); font-variant-numeric: tabular-nums; } .nums .od b, .od { color: var(--error); } .nil-rows { margin: 0; color: var(--text-4); }
-  .risk { position: relative; z-index: 1; display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: 11px; background: var(--wash-2); color: var(--text-1); font: inherit; font-size: var(--text-sm); text-align: left; cursor: pointer; } .risk:hover { background: var(--wash); } .risk b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; } .risk small { color: var(--text-4); }
-  .foot { display: flex; align-items: center; gap: 14px; padding-top: 11px; border-top: 1px solid var(--line-soft); color: var(--text-4); font-size: var(--text-md); } .foot span { display: inline-flex; align-items: center; gap: 6px; } .who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .tg { font-weight: 600; color: var(--text-2); } .tg.late { color: var(--error); } .foot a { position: relative; z-index: 1; font-weight: 600; color: var(--text-2); } .foot a:hover { color: var(--accent); }
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; margin: -2px 0 10px; align-items: center; } .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--c); } .mt { margin-top: 6px; }
+  .board { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 8px; } .board.saving { opacity: .85; pointer-events: none; }
+  .col { position: relative; display: flex; flex-direction: column; gap: 7px; padding: 10px 12px; } .board.arranging .col { cursor: grab; } .col.dragging { opacity: .4; } .col.drop-target { background: var(--wash); } .col.done { opacity: .82; } .skeleton-col { min-height: 140px; }
+  .hd { display: flex; align-items: flex-start; gap: 10px; } .ring { flex: none; width: 36px; height: 36px; } .ring circle { fill: none; stroke: color-mix(in srgb, var(--c) 16%, var(--bg-3)); stroke-width: 5; } .ring .v { stroke: var(--c); stroke-linecap: round; transform: rotate(-90deg); transform-origin: center; transition: stroke-dasharray .6s cubic-bezier(.2, .8, .2, 1); } .ring .nil { stroke: none; } .ring text { font-family: var(--font-display); font-size: 14px; font-weight: 700; text-anchor: middle; fill: var(--text-1); }
+  .tt { flex: 1; min-width: 0; padding-top: 1px; } .tt a { color: inherit; text-decoration: none; } .tt a::after { content: ''; position: absolute; inset: 0; border-radius: inherit; } .tt strong { display: block; font-family: var(--font-display); font-size: 13.5px; font-weight: 650; letter-spacing: -.015em; line-height: 1.25; overflow-wrap: anywhere; } .tt a:hover strong { color: var(--accent); }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; } .chips em { padding: 1px 8px; border-radius: 999px; font-style: normal; font-size: 11px; font-weight: 650; background: var(--wash); color: var(--text-3); } .chips .p1 { background: var(--error-soft); color: var(--error); } .chips .p2 { background: var(--warning-soft); color: var(--warning); } .chips .ok { background: var(--success-soft); color: var(--success); } .chips .me { background: var(--sel); color: var(--sel-fg); }
+  .acts { position: relative; z-index: 1; display: flex; margin: -4px -6px 0 0; opacity: 0; transition: opacity .15s; } .col:hover .acts, .acts:focus-within { opacity: 1; } .acts button { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--text-4); cursor: pointer; } .acts button:hover { background: var(--wash); color: var(--text-1); }
+  .note { margin: 0; color: var(--text-3); font-size: var(--text-md); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 1; line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; } .links { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 6px; } .lnk { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 999px; font-size: var(--text-sm); font-weight: 600; color: var(--text-2); background: var(--wash); text-decoration: none; } a.lnk:hover { color: var(--text-1); background: var(--bg-3); } .grow { flex: 1; }
+  .stages { display: flex; height: 6px; gap: 2px; border-radius: 6px; overflow: hidden; } .stages span { background: var(--s); min-width: 4px; } .nums { display: flex; flex-wrap: wrap; gap: 3px 13px; color: var(--text-3); font-size: var(--text-sm); } .nums span { display: inline-flex; align-items: center; gap: 5px; } .nums i { width: 7px; height: 7px; border-radius: 50%; } .nums b { color: var(--text-1); font-variant-numeric: tabular-nums; } .nums .od b, .od { color: var(--error); } .nil-rows { margin: 0; color: var(--text-4); }
+  .risk { position: relative; z-index: 1; display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 8px; border: 0; border-radius: 8px; background: var(--wash-2); color: var(--text-1); font: inherit; font-size: var(--text-sm); text-align: left; cursor: pointer; } .risk:hover { background: var(--wash); } .risk b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; } .risk small { color: var(--text-4); }
+  .foot { display: flex; align-items: center; gap: 12px; padding-top: 7px; border-top: 1px solid var(--line-soft); color: var(--text-4); font-size: var(--text-sm); } .foot span { display: inline-flex; align-items: center; gap: 6px; } .who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .tg { font-weight: 600; color: var(--text-2); } .tg.late { color: var(--error); } .foot a { position: relative; z-index: 1; font-weight: 600; color: var(--text-2); } .foot a:hover { color: var(--accent); }
+  .facts { position: relative; z-index: 1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; }
+  .facts button { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; padding: 5px 9px 6px; border: 0; border-radius: 9px; background: var(--wash-2);
+    color: var(--text-1); font: inherit; text-align: left; cursor: pointer; transition: background .12s, box-shadow .12s, transform .12s; }
+  .facts button:hover { background: var(--sel); box-shadow: 0 0 0 1px color-mix(in srgb, var(--sel-fg) 25%, transparent) inset; transform: translateY(-1px); }
+  .facts button:hover span { color: var(--sel-fg); }
+  .facts button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .facts span { white-space: nowrap; color: var(--text-4); font-size: 11px; font-weight: 600; }
+  .facts b { display: flex; flex-direction: column; font-family: var(--font-display); font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.2; }
+  .facts button.od b { color: var(--error); }
+  .facts small { white-space: nowrap; font-family: inherit; font-size: 10.5px; font-weight: 550; } .facts small.warn { color: var(--warning); }
+  .meta { display: flex; flex-wrap: wrap; gap: 3px 12px; color: var(--text-4); font-size: var(--text-sm); } .meta span { display: inline-flex; align-items: center; gap: 5px; }
   @media (hover: none) { .acts { opacity: 1; } }
 </style>

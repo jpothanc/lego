@@ -1,1 +1,1 @@
-﻿id,template_id,name,cadence,weekday,hour_local,email_groups,enabled,created_at,created_by,updated_at,updated_by,version
+﻿id,template_id,name,cadence,weekday,hour_local,email_groups,crews,audiences,streams,days,hours,skip_empty,enabled,created_at,created_by,updated_at,updated_by,version

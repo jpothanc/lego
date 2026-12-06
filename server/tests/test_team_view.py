@@ -42,7 +42,7 @@ def test_the_numbers_follow_the_work(w):  # noqa: F811
     assert d["feed"][0]["comment"] == "No window" and d["feed"][0]["name"] == "swci a"
     c.post("/api/v1/work/items/%d/report" % pid, headers=sw, json={"version": 3, "status": "completed"})
     d = _team(w, who("a", "lead"))
-    assert (d["leads"][0]["waiting"], d["leads"][0]["overdue"], d["to_sign"]) == (1, 0, 1)
+    assert (d["leads"][0]["waiting"], d["leads"][0]["overdue"], d["to_sign"], d["to_verify"]) == (1, 0, 0, 1)      # straight to Verify
 
 
 def test_only_for_leads_and_only_their_streams(w):  # noqa: F811

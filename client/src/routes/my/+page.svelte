@@ -5,6 +5,7 @@
   import Badge from '$lib/components/Badge.svelte';
   import EvidencePanel from '$lib/components/EvidencePanel.svelte';
   import Icon from '$lib/components/Icon.svelte';
+  import { glide } from '$lib/glide';
   import Modal from '$lib/components/Modal.svelte';
   import RiskReviewPane from '$lib/components/RiskReviewPane.svelte';
   import { explorerHref, toQuery } from '$lib/filters';
@@ -264,7 +265,7 @@
   function onReviewChanged(r: Risk) { replace(r); }
 </script>
 
-<div class="page">
+<div class="page dense">
   <div class="page-head">
     <div>
       <h1>My work</h1>
@@ -299,7 +300,7 @@
   </div>
 
   <div class="controls card">
-    <div class="seg" role="group" aria-label="Assignment role">
+    <div class="seg small" use:glide role="group" aria-label="Assignment role">
       <button type="button" class:on={role === 'all'} onclick={() => (role = 'all')}>All mine</button>
       <button type="button" class:on={role === 'remediation'} onclick={() => (role = 'remediation')}>Remediation</button>
       <button type="button" class:on={role === 'risk_owner'} onclick={() => (role = 'risk_owner')}>Risk owner</button>
@@ -593,35 +594,24 @@
     background: transparent; color: inherit; font: inherit; cursor: pointer;
   }
   .review-row:hover { background: var(--row-hover); }
-  .review-row.on { background: var(--row-selected); box-shadow: inset 3px 0 0 var(--accent); }
+  .review-row.on { background: var(--sel); color: var(--sel-fg); }
   .rr-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .rr-top .due { margin-left: auto; }
   .rr-title { font-weight: 560; font-size: var(--text-md); line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .rr-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .review-detail { min-width: 0; overflow: auto; background: var(--bg-elev); }
-  .kpi-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin: 12px 0; }
+  .kpi-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
   .kpi {
-    text-align: left; border: 1px solid var(--tile-border); background: var(--tile-bg); border-radius: var(--radius-md);
-    padding: 10px 12px; cursor: pointer; display: flex; flex-direction: column; gap: 2px; color: inherit; font: inherit;
-    box-shadow: var(--shadow-sm);
+    text-align: left; border: 1px solid var(--tile-border); background: var(--tile-bg); border-radius: 9px;
+    height: 28px; padding: 0 11px; cursor: pointer; display: inline-flex; align-items: baseline; gap: 6px; line-height: 26px; color: inherit; font: inherit;
   }
-  .kpi span { font-size: var(--text-xs); color: var(--text-4); font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
-  .kpi b { font-size: var(--text-xl); font-variant-numeric: tabular-nums; }
+  .kpi span { font-size: var(--text-sm); color: var(--text-3); white-space: nowrap; }
+  .kpi b { order: -1; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
   .kpi.on { border-color: var(--accent); background: var(--accent-soft); }
   .kpi.danger.on, .kpi.danger b { color: var(--error); }
   .kpi.warn.on, .kpi.warn b { color: var(--warning); }
 
   .controls { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; padding: 10px 12px; margin-bottom: 12px; }
-  .seg {
-    display: grid; grid-template-columns: repeat(3, auto); gap: 0; padding: 3px;
-    background: var(--bg-2); border: 1px solid var(--border-1); border-radius: var(--radius-md);
-  }
-  .seg button {
-    height: 30px; padding: 0 12px; border: 0; border-radius: calc(var(--radius-md) - 2px);
-    background: transparent; color: var(--text-3); font: inherit; font-size: var(--text-sm); font-weight: 600; cursor: pointer;
-  }
-  .seg button.on { background: var(--bg-1); color: var(--text-1); box-shadow: var(--shadow-sm); }
-
   .due-wrap { display: grid; grid-template-columns: 150px minmax(140px, 1fr) auto; gap: 10px; align-items: center; flex: 1; min-width: 260px; }
   .due-wrap.on .due-label strong { color: var(--due); }
   .due-label { display: flex; align-items: center; gap: 6px; font-size: var(--text-sm); color: var(--text-3); }
@@ -726,7 +716,6 @@
   .field { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; font-size: var(--text-sm); color: var(--text-3); font-weight: 600; }
   .field textarea { font-weight: 400; color: var(--text-1); }
   @media (max-width: 960px) {
-    .kpi-row { grid-template-columns: repeat(2, 1fr); }
     .due-wrap { grid-template-columns: 1fr; }
     .work { grid-template-columns: 1fr; }
     .actions { border-left: 0; border-top: 1px solid var(--border-1); justify-content: flex-start; }

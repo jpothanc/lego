@@ -3,7 +3,7 @@
 import type { TeamMember } from '$lib/types';
 
 export const ROLE_LABEL: Record<string, string> = {
-  stream_lead: 'Stream lead', risk_lead: 'Risk lead', member: 'Member', lead: 'Risk lead',
+  stream_admin: 'Stream admin', stream_lead: 'Stream lead', risk_lead: 'Risk lead', member: 'Member', lead: 'Risk lead',
 };
 
 export function withRole(members: TeamMember[], role: 'stream_lead' | 'risk_lead' | 'member'): TeamMember[] {

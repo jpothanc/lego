@@ -5,6 +5,7 @@
   import { api, ApiError } from '$lib/api';
   import Badge from '$lib/components/Badge.svelte';
   import Icon from '$lib/components/Icon.svelte';
+  import { glide } from '$lib/glide';
   import ScoreChip from '$lib/components/ScoreChip.svelte';
   import { ago, fmtDate, relDays } from '$lib/format';
   import { inbox, refreshInbox } from '$lib/inbox.svelte';
@@ -21,7 +22,7 @@
   let work = $state<Work | null>(null);
   let feed = $state<InboxItem[] | null>(null);
   let error = $state<string | null>(null);
-  let show = $state<'all' | 'unread' | 'mention' | 'approval' | 'assigned'>('all');
+  let show = $state<'all' | 'unread' | 'mention' | 'approval' | 'assigned'>('unread');      // read ones leave the list; All shows them
 
   async function load() {
     error = null;
@@ -59,7 +60,7 @@
   }
 </script>
 
-<div class="page">
+<div class="page dense">
   <div class="page-head">
     <div><h1>Inbox</h1><div class="sub">What needs you, and what changed on risks you follow</div></div>
   </div>
@@ -126,9 +127,9 @@
       <section class="card feed">
         <div class="card-head">
           <h3><Icon name="bell" size={15} />Notifications</h3>
-          <div class="seg">
-            {#each [['all', 'All'], ['unread', `Unread${inbox.unread ? ' ' + inbox.unread : ''}`], ['mention', 'Mentions'], ['assigned', 'Assigned'], ['approval', 'Approvals']] as [k, l]}
-              <button class:on={show === k} onclick={() => (show = k as typeof show)}>{l}</button>
+          <div class="small" use:glide role="group" aria-label="Show">
+            {#each [['unread', 'Unread', 'mail'], ['all', 'All', 'inbox'], ['mention', 'Mentions', 'message'], ['assigned', 'Assigned', 'user'], ['approval', 'Approvals', 'check']] as [k, l, icon]}
+              <button class:on={show === k} aria-pressed={show === k} onclick={() => (show = k as typeof show)}><Icon name={icon} size={13} />{l}{#if k === 'unread' && inbox.unread}<em>{inbox.unread}</em>{/if}</button>
             {/each}
           </div>
           <span class="spacer"></span>
@@ -142,7 +143,7 @@
           </button>
         {:else}
           <div class="none big">
-            {show === 'all' ? 'No notifications yet.' : 'Nothing here.'}
+            {show === 'all' ? 'No notifications yet.' : show === 'unread' ? 'All read: nothing new since you last looked.' : 'Nothing here.'}{#if show === 'unread' && feed.length}<button class="btn sm" onclick={() => (show = 'all')}>Show read notifications</button>{/if}
             <span class="muted small">You follow risks you raise, own or work on — or use Follow on any risk.</span>
           </div>
         {/each}
@@ -168,10 +169,6 @@
   .none.big { display: flex; flex-direction: column; gap: 4px; align-items: center; padding: 40px 14px; color: var(--text-2); }
   .more { display: block; padding: 8px 14px; border-top: 1px solid var(--border-1); font-size: var(--text-md); }
   .feed .card-head { flex-wrap: wrap; gap: 8px; }
-  .seg { display: inline-flex; border: 1px solid var(--border-2); border-radius: var(--radius-sm); overflow: hidden; }
-  .seg button { border: 0; background: none; padding: 3px 9px; font: inherit; font-size: var(--text-sm); color: var(--text-2); cursor: pointer; }
-  .seg button + button { border-left: 1px solid var(--border-2); }
-  .seg button.on { background: var(--row-selected); color: var(--text-1); font-weight: 600; }
   .note { display: flex; gap: 10px; align-items: flex-start; width: 100%; padding: 10px 14px; border: 0; border-top: 1px solid var(--border-1);
     background: none; font: inherit; text-align: left; color: var(--text-2); cursor: pointer; }
   .note.unread { color: var(--text-1); }

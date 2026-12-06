@@ -33,6 +33,11 @@ def _people(w, swci):  # noqa: F811
 
 # ── restricted access ────────────────────────────────────────────────────
 
+# Signing in comes before knowing who someone is: these never ask for an access level (test_auth.py covers them).
+PUBLIC = {"/api/v1/auth/status", "/api/v1/auth/login", "/api/v1/auth/password", "/api/v1/auth/logout",
+          "/api/v1/auth/view-as"}     # checks its own caller: Admins only (test_auth.py)
+
+
 def test_every_other_endpoint_is_refused(s):
     """Walks the whole API. Anything not on the allow-list must answer 403 to a SWCI lead, whatever the input."""
     c, tried, allowed = s["c"], 0, 0
@@ -40,8 +45,14 @@ def test_every_other_endpoint_is_refused(s):
         if not getattr(r, "path", "").startswith("/api/v1"):
             continue
         path = re.sub(r"{[^}]+}", "1", r.path)
+        if path in PUBLIC:
+            continue
         for m in r.methods - {"HEAD", "OPTIONS"}:
             ok = any(x.fullmatch("%s %s" % (m, path)) for x in SWCI_LEAD_MAY)
+            if path == "/api/v1/events":            # streams until closed: test_live.py opens it as a SWCI lead
+                assert ok
+                allowed += 1
+                continue
             got = c.request(m, path, headers=LEAD)
             if ok:
                 allowed += 1
@@ -203,25 +214,25 @@ def test_alert(s):
     _do(s, ids[1], "report", {"status": "completed", "comment": "x"}, LEAD)
     c.post("/api/v1/inbox/read", json={}, headers=LEAD)
     r = c.post(A, json={"application_ids": [s["a"]["id"]], "message": "Please finish by Friday"}, headers=RL).json()
-    assert r == {"notified": ["l.ead"], "items": 1} and s["mails"] == []
+    assert r == {"notified": ["l.ead"], "items": 1, "emailed": []} and s["mails"] == []
     n = c.get("/api/v1/inbox?unread=true", headers=LEAD).json()["items"]
     assert len(n) == 1 and "1 item to work on" in n[0]["title"] and n[0]["body"] == "Please finish by Friday"
     assert "alerted" in [u["action"] for u in c.get("/api/v1/work/items/%d" % ids[0], headers=RL).json()["updates"]]
     assert c.post(A, json={"application_ids": [s["b"]["id"]]}, headers=RL).status_code == 403
     assert c.post(A, json={"application_ids": [s["a"]["id"], s["b"]["id"]]}, headers=RL).status_code == 403
     assert c.post(A, json={"application_ids": []}, headers=RL).status_code == 422
-    assert c.post(A, json={"application_ids": [s["b"]["id"]]}).json() == {"notified": [], "items": 0}
+    assert c.post(A, json={"application_ids": [s["b"]["id"]]}).json() == {"notified": [], "items": 0, "emailed": []}
 
 
-def test_affirm_without_a_note_and_sign_off_goes_to_verify_then_complete(w):  # noqa: F811
+def test_affirm_without_a_note_goes_straight_to_verify_then_complete(w):  # noqa: F811
     from tests.test_work_priority import RL, SW, _prio
     iid = _prio(w).json()["ids"][1]
     d = _do(w, iid, "report", {"status": "affirmed"}, SW)
-    assert d.status_code == 200 and d.json()["status"] == "affirmed"
-    assert w["c"].get("/api/v1/work/items/%d" % iid, headers=RL).json()["can_sign"]
-    assert _do(w, iid, "sign-off", {"accept": True}, RL).json()["status"] == "verify"
-    assert _do(w, iid, "external", {"status": "closed"}, RL).json()["can_complete"]
-    assert _do(w, iid, "complete", {}, RL).json()["state"] == "done"
+    assert d.status_code == 200 and d.json()["status"] == "verify" and d.json()["reported_status"] == "affirmed"
+    x = w["c"].get("/api/v1/work/items/%d" % iid, headers=RL).json()
+    assert x["can_verify"] and not x["can_sign"]
+    done = _do(w, iid, "external", {"status": "closed"}, RL).json()
+    assert done["state"] == "done" and done["status"] == "affirmed"
     assert w["c"].get(w["I"] + "/items").json()["items"][0]["status"] == "done"
 
 

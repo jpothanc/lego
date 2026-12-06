@@ -15,7 +15,7 @@
       onchange={(v) => { if (v && v !== now) setStream(v === 'all' ? null : v); }} label="Stream" /></div>
 {:else if list.length === 1}
   <span class="one" title="Your stream"><i style="background:{list[0].color ?? 'var(--text-4)'}"></i>{list[0].name}</span>
-{:else if session.me && !session.me.sees_all_streams && session.me.role !== 'swci_lead' && session.me.streams}
+{:else if session.me && !session.me.sees_all_streams && session.me.role !== 'swci_lead' && session.me.role !== 'crew' && !session.me.crews?.length && session.me.streams}
   <span class="one none" title="Ask an admin to add you to a stream"><Icon name="alert" size={13} />No stream yet</span>
 {/if}
 

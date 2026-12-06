@@ -119,7 +119,7 @@ class AuditQuery:
     def _out(self, r: dict, labels: dict) -> dict:
         lab = labels.get((r["entity_type"], r["entity_id"]), {})
         return {
-            "id": r["id"], "at": r["occurred_at"].isoformat() + "Z", "actor": r["actor"],
+            "id": r["id"], "at": r["occurred_at"].isoformat() + "Z", "actor": r["actor"], "acted_by": r.get("acted_by"),
             "entity_type": r["entity_type"], "entity_kind": ENTITY_LABELS.get(r["entity_type"], r["entity_type"]),
             "entity_id": r["entity_id"], "entity_label": lab.get("label") or "%s %s" % (
                 ENTITY_LABELS.get(r["entity_type"], r["entity_type"]), r["entity_id"]),

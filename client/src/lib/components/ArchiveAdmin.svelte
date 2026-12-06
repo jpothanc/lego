@@ -130,7 +130,7 @@
   .sub { font-size: var(--text-sm); margin-top: 2px; }
   .row.gap { display: flex; gap: 6px; align-items: center; }
   .row.gap :global(.sb) { flex: 0 1 260px; min-width: 200px; height: 30px; }
-  .pad { padding: 16px; }
+  .pad { padding: 12px; }
   .meta { padding: 8px 14px 0; }
   .empty { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; padding: 36px 16px; }
   .acts { display: inline-flex; gap: 4px; }

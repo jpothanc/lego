@@ -8,7 +8,6 @@
   import { onMount } from 'svelte';
   import { api, ApiError } from '$lib/api';
   import DatePicker from './DatePicker.svelte';
-  import EmailChoice, { type Mail } from './EmailChoice.svelte';
   import Icon from './Icon.svelte';
   import Modal from './Modal.svelte';
   import SearchBox from './SearchBox.svelte';
@@ -27,7 +26,6 @@
   let note = $state('');
   // svelte-ignore state_referenced_locally
   let who = $state<Record<number, string | null>>(Object.fromEntries(items.map((i) => [i.app.id, defaultLead(leads[i.app.id] ?? [])])));
-  let email = $state(!!session.me?.mail?.on && session.me.mail.work);
   let find = $state('');
   let busy = $state(false);
   let bad = $state<Record<number, string>>({});
@@ -93,7 +91,7 @@
     let n = 0; const mailed = new Set<string>(), left: Line[] = [];
     for (const [a, xs] of byApp(lines)) {
       try {
-        const r = await api.post<{ ids: number[]; emailed?: string[] }>(`/api/v1/work/applications/${a}/prioritise`, { ...body(a, xs), ...(session.me?.mail?.on ? { email } : {}) });
+        const r = await api.post<{ ids: number[]; emailed?: string[] }>(`/api/v1/work/applications/${a}/prioritise`, body(a, xs));
         n += r.ids.length; r.emailed?.forEach((e) => mailed.add(e.toLowerCase())); anything = true;
       } catch (e) {
         left.push(...xs);
@@ -103,7 +101,7 @@
       }
     }
     busy = false;
-    if (n) toast(`${plural(n, 'item')} prioritised${mailed.size ? ` · email on its way to ${mailed.size} ${mailed.size === 1 ? 'address' : 'addresses'}` : ''}`, 'ok', 4000);
+    if (n) toast(`${plural(n, 'item')} prioritised · in Lego now; email them with Notify SWCI leads when you are done`, 'ok', 5000);
     // What went through is done; what didn't stays here with the reason.
     if (left.length) { lines = left; ticked = ticked.filter((k) => left.some((l) => l.key === k)); } else close();
   }
@@ -121,8 +119,7 @@
         {#if tickedLines.some((l) => l.own)}<button type="button" class="back" onclick={sameAsRest}>Same date as the rest</button>{/if}
         {#if after.length}<p class="warn"><Icon name="alert" size={13} />{plural(after.length, 'item')} {after.length === 1 ? 'has' : 'have'} an earlier date of {after.length === 1 ? 'its' : 'their'} own. <button type="button" onclick={() => { for (const l of after) l.own = l.due!.slice(0, 10) < isoIn(0) ? isoIn(0) : l.due!.slice(0, 10); }}>Use {after.length === 1 ? 'it' : 'those'}</button></p>{/if}</section>
       <section><h4>Note <span>optional</span></h4><textarea bind:value={note} rows="3" maxlength="1000" placeholder="What the SWCI leads should know" aria-label="Note"></textarea></section>
-      <section><h4>Tell them</h4><EmailChoice kind="work" who="the leads{groups.length ? ' and the email group' : ''}" bind:value={email} disabled={!due || !lines.length} draft={() => api.post('/api/v1/work/applications/' + all[0][0] + '/email/draft', body(all[0][0], all[0][1])) as Promise<Mail>} />
-        {#if all.length > 1}<p class="hint">The preview shows {all[0][1][0].app.swci}. Everyone gets one email with all their items.</p>{/if}
+      <section><h4>Tell them</h4><p class="hint tell"><Icon name="bell" size={13} />They see these in Lego straight away, with a notice. No email yet: when you have finished, use <b>Notify SWCI leads</b> on Priorities to email each of them only what changed.</p>
         {#if noLead.length}<p class="warn"><Icon name="alert" size={13} />{noLead.length === 1 ? `${noLead[0][1][0].app.swci} has` : `${noLead.length} SWCIs have`} no lead, so nobody is told.</p>{/if}</section>
     </div>
 
@@ -166,10 +163,11 @@
   .quick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } .quick > * { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 11px 13px; border: 0; border-radius: 15px; background: var(--wash-2); color: var(--text-1); font: inherit; text-align: left; transition: background .15s, transform .15s; } .quick button { cursor: pointer; } .quick button:hover { background: var(--wash); } .quick button:active { transform: scale(.97); } .quick b { font-size: var(--text-md); font-weight: 650; } .quick span { font-size: var(--text-sm); color: var(--text-3); } .quick button.on { background: var(--sel); color: var(--sel-fg); } .quick button.on span { color: inherit; opacity: .85; } .own { padding-bottom: 8px !important; } .own.on { box-shadow: inset 0 0 0 2px var(--mark); }
   textarea { width: 100%; border-radius: 13px; } .hint { margin: 8px 0 0; color: var(--text-4); font-size: var(--text-sm); } .warn { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 9px 0 0; color: var(--warning); font-size: var(--text-sm); font-weight: 550; } .warn button { padding: 0; border: 0; background: none; font: inherit; font-weight: 700; color: inherit; text-decoration: underline; cursor: pointer; }
   .list { display: flex; flex-direction: column; min-width: 0; min-height: 0; } .lh { display: flex; margin-bottom: 10px; } .lh :global(> *) { flex: 1; } .scroll { max-height: min(540px, 58vh); overflow: auto; border-radius: 18px; background: var(--wash-2); padding: 6px; }
-  .app + .app { margin-top: 6px; } .ah { position: sticky; top: -6px; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 10px; border-radius: 12px; background: var(--bg-2); } .an { min-width: 0; display: flex; align-items: center; gap: 8px; } .an b { flex: none; font-family: var(--font-mono); color: var(--accent); font-weight: 650; } .an span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); } .an em { flex: none; padding: 1px 8px; border-radius: 999px; background: var(--bg-elev); font-style: normal; font-size: var(--text-sm); font-weight: 650; color: var(--text-3); } .as { flex: none; width: 176px; } .as .warn { margin: 0; justify-content: flex-end; } .app.err .ah { background: var(--error-soft); } .app > .field-error { margin: 6px 10px; }
+  .app + .app { margin-top: 6px; } .ah { position: sticky; top: -6px; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 10px; border-radius: 12px; background: var(--bg-2); } .an { min-width: 0; display: flex; align-items: center; gap: 8px; } .an b { flex: none; font-family: var(--font-mono); font-size: var(--text-id); color: var(--accent); font-weight: 650; } .an span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); } .an em { flex: none; padding: 1px 8px; border-radius: 999px; background: var(--bg-elev); font-style: normal; font-size: var(--text-sm); font-weight: 650; color: var(--text-3); } .as { flex: none; width: 176px; } .as .warn { margin: 0; justify-content: flex-end; } .app.err .ah { background: var(--error-soft); } .app > .field-error { margin: 6px 10px; }
   .it { display: grid; grid-template-columns: 22px 8px minmax(0, 1fr) auto auto; align-items: center; gap: 4px 12px; padding: 8px 8px 8px 12px; border-radius: 13px; transition: background .12s; } .it:hover { background: var(--row-hover); } .it:not(.one) { cursor: pointer; } .it.one { grid-template-columns: 8px minmax(0, 1fr) auto auto; } .it.tk { background: var(--sel-row); } .it.ed { background: var(--bg-elev); box-shadow: var(--shadow-sm); } .it > i { width: 8px; height: 8px; border-radius: 50%; } .tx { min-width: 0; line-height: 1.4; } .tx b, .tx small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .tx b { font-weight: 600; } .tx small { color: var(--text-4); font-size: var(--text-sm); }
   .dt { display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px; border: 0; border-radius: 10px; background: none; font: inherit; font-size: var(--text-md); color: var(--text-3); cursor: pointer; } .dt:hover, .ed .dt { background: var(--wash); color: var(--text-1); } .dt.own { color: var(--info); font-weight: 650; } .dt.late { color: var(--warning); font-weight: 650; }
   .x { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--text-4); cursor: pointer; opacity: .55; } .it:hover .x, .x:focus-visible { opacity: 1; } .x:hover { background: var(--error-soft); color: var(--error); } .ov { grid-column: 3 / -1; cursor: default; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; padding: 4px 0 4px; } .ov label { display: flex; flex-direction: column; gap: 3px; width: 165px; font-size: var(--text-sm); font-weight: 600; color: var(--text-3); } .it > .field-error { grid-column: 3 / -1; } .one .ov, .one > .field-error { grid-column: 2 / -1; }
   .none { padding: 26px; text-align: center; color: var(--text-4); } .more { width: 100%; justify-content: center; margin-top: 4px; } .sum { margin-right: auto; color: var(--text-3); } .sum b { color: var(--text-1); font-weight: 650; } .sum span { color: var(--info); }
   @media (max-width: 860px) { .g { grid-template-columns: minmax(0, 1fr); gap: 20px; } .list { order: -1; } .scroll { max-height: 42vh; } } @media (max-width: 480px) { .as { width: 130px; } .sum { flex-basis: 100%; } }
+  .tell { display: flex; gap: 7px; align-items: flex-start; line-height: 1.45; } .tell :global(svg) { flex: none; margin-top: 2px; color: var(--accent); }
 </style>

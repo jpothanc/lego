@@ -1,7 +1,6 @@
 ﻿list_key,label,description,strict,system
 app_lifecycle,Application lifecycle,Where an application is in its life,yes,yes
 business_area,Business area,Business areas served by applications,no,yes
-crew,Crew,Crews that own groups of applications,no,yes
 criticality,Application criticality,Business criticality tier of an application,yes,yes
 engineering_team,Engineering team,Teams that build and run applications,no,yes
 impact,Impact scale,How bad it would be if it happened (1-5),yes,yes

@@ -26,5 +26,5 @@
   section { margin-bottom: 14px; } .card-head { justify-content: flex-start; gap: 12px; flex-wrap: wrap; }
   .g { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 6px 24px; padding: 4px 18px 16px; } h4 { margin: 0 0 4px; font-size: var(--text-sm); font-weight: 600; color: var(--text-3); } p { margin: 6px 0; } .none { padding: 0 18px 18px; }
   button { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: calc(100% + 16px); margin: 0 -8px; padding: 6px 8px; border: 0; border-radius: 10px; background: none; font: inherit; text-align: left; cursor: pointer; } button:hover { background: var(--row-hover); }
-  .n { min-width: 0; line-height: 1.35; } .n b { display: block; font-family: var(--font-mono); font-weight: 650; color: var(--accent); } .n small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-4); font-size: var(--text-sm); }
+  .n { min-width: 0; line-height: 1.35; } .n b { display: block; font-family: var(--font-mono); font-size: var(--text-id); font-weight: 650; color: var(--accent); } .n small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-4); font-size: var(--text-sm); }
 </style>

@@ -29,7 +29,7 @@
   const initials = (n: string) => n.split(/[\s.]+/).filter(Boolean).slice(0, 2).map((x) => x[0]?.toUpperCase()).join('');
 </script>
 
-<div class="page">
+<div class="page dense">
   <div class="page-head">
     <div><h1>Streams</h1><div class="sub">Each stream owns its applications and risks — only its people (and admins) see them</div></div>
     <div class="row">
@@ -44,7 +44,7 @@
   {#if error}
     <div class="card empty"><strong>Couldn't load streams</strong>{error}</div>
   {:else if !data}
-    <div class="cards">{#each [1, 2, 3, 4, 5, 6] as _}<div class="skeleton" style="height:190px"></div>{/each}</div>
+    <div class="cards">{#each [1, 2, 3, 4, 5, 6] as _}<div class="skeleton" style="height:130px"></div>{/each}</div>
   {:else if !data.items.length}
     <div class="card empty">
       <strong>No streams yet</strong>
@@ -105,8 +105,8 @@
 <style>
   .find { width: 220px; height: 30px; }
   .toggle.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-muted); }
-  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
-  .team { display: flex; flex-direction: column; gap: 12px; padding: 14px; color: var(--text-1); text-decoration: none; transition: border-color .12s, box-shadow .12s; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
+  .team { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; color: var(--text-1); text-decoration: none; transition: border-color .12s, box-shadow .12s; }
   .team:hover { border-color: var(--border-3); box-shadow: var(--shadow-md); text-decoration: none; }
   .th { display: flex; align-items: center; gap: 10px; }
   .sw { flex: none; width: 12px; height: 12px; border-radius: 4px; background: var(--c); }
@@ -115,7 +115,7 @@
   .tn b { font-size: var(--text-base); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .nums { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
   .nums div { display: flex; flex-direction: column; }
-  .nums b { font-size: 20px; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .nums b { font-size: 15px; font-variant-numeric: tabular-nums; line-height: 1.1; }
   .nums span { font-size: var(--text-xs, 11px); color: var(--text-3); }
   .nums .bad b { color: var(--error); }
   .nums .warn b { color: #b45309; }
@@ -124,7 +124,7 @@
   .bar .s { background: #f59e0b; }
   .foot { margin-top: -4px; }
   .people { display: flex; gap: 4px; flex-wrap: wrap; margin-top: auto; }
-  .av { width: 26px; height: 26px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 600;
+  .av { width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 600;
     background: color-mix(in srgb, var(--c, #9ca3af) 16%, var(--bg-1)); color: var(--text-2); }
   .av.lead { box-shadow: 0 0 0 2px var(--c, #9ca3af); }
   .av.slead { background: var(--c, #9ca3af); color: #fff; }

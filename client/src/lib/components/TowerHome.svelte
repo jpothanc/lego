@@ -1,11 +1,14 @@
 <script lang="ts">
+  import { onLive } from '$lib/live.svelte';
   import { natural } from '$lib/grid';
   // Control Tower: where every item stands, then SWCI by initiative. Every number opens Explorer on exactly those items.
+  // Crews use it too (embedded, read-only): their crews' SWCIs from src, and numbers open their own lists through drill.
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { api } from '$lib/api';
   import ChartCard from './ChartCard.svelte';
   import FilterMenu from './FilterMenu.svelte';
+  import { crewFilterOptions, crewFits } from '$lib/crews.svelte';
   import SwciCounts from './SwciCounts.svelte';
   import InitiativeCounts from './InitiativeCounts.svelte';
   import ScoreDialog from './ScoreDialog.svelte';
@@ -15,17 +18,26 @@
   import { explorerLink, STAGE, STAGES, type Tower, type TowerSwci } from '$lib/explorer';
     import { session, teamOf, theme } from '$lib/session.svelte';
 
-  let d = $state.raw<Tower | null>(api.last<Tower>('/api/v1/tower'));
+  let { src = '/api/v1/tower', embedded = false, drill, swciHref, iniHref }: {
+    src?: string; embedded?: boolean; drill?: (q: Record<string, string | number>) => string;
+    swciHref?: (id: number) => string; iniHref?: (id: number) => string;
+  } = $props();
+  // svelte-ignore state_referenced_locally
+  let d = $state.raw<Tower | null>(api.last<Tower>(src));
   let error = $state('');
   async function load() {
-    try { d = await api.get<Tower>('/api/v1/tower'); error = ''; } catch (e) { error = (e as Error).message; }
+    const want = src;
+    try { const x = await api.get<Tower>(want); if (want === src) { d = x; error = ''; } } catch (e) { error = (e as Error).message; }
   }
   $effect(() => {
     if (!session.me) return;
+    void src;
     load();
     const t = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 60000);
     return () => clearInterval(t);
   });
+  // Something new arrived (live updates): reload at once.
+  $effect(() => onLive(() => load()));
 
   // The scores, for those who may compare. Early in a quarter hardly anything is due yet: show the last one until at least half as many SWCIs can be judged.
   let card = $state.raw<Scorecard | null>(null);
@@ -40,23 +52,30 @@
   }
   // After the page itself: both at once would make each slower.
   const ready = $derived(!!d);
-  $effect(() => { if (session.me?.can_rank && ready) loadScores(); });
+  $effect(() => { if (session.me?.can_rank && ready && !drill) loadScores(); });
 
   const list = (k: string) => (page.url.searchParams.get(k) ?? '').split(',').filter(Boolean);
   const streams = $derived(list('stream'));
   const leads = $derived(list('lead'));
+  const crewSel = $derived(list('crew'));
   function set(k: string, v: string[]) {
     const p = new URLSearchParams(page.url.searchParams);
     if (v.length) p.set(k, v.join(',')); else p.delete(k);
-    goto('/' + (p.size ? '?' + p : ''), { replaceState: true, keepFocus: true, noScroll: true });
+    goto(page.url.pathname + (p.size ? '?' + p : ''), { replaceState: true, keepFocus: true, noScroll: true });
+  }
+  function clearFilters() {
+    const p = new URLSearchParams(page.url.searchParams);
+    p.delete('stream'); p.delete('lead'); p.delete('crew');
+    goto(page.url.pathname + (p.size ? '?' + p : ''), { replaceState: true, keepFocus: true, noScroll: true });
   }
   const leadOf = (a: TowerSwci) => a.leads.find((l) => l.is_default) ?? null;
   const streamOpts = $derived([...new Set((d?.swcis ?? []).map((a) => a.stream_id).filter((x) => x !== null))].map((x) => ({ value: String(x), label: teamOf(x)?.name ?? '?' })));
   const leadOpts = $derived([...new Map((d?.swcis ?? []).flatMap((a) => { const l = leadOf(a); return l ? [[l.user_id, l.display_name] as [string, string]] : []; }))].map(([value, label]) => ({ value, label })));
-  const swcis = $derived((d?.swcis ?? []).filter((a) => (!streams.length || streams.includes(String(a.stream_id))) && (!leads.length || leads.includes(leadOf(a)?.user_id ?? ''))));
+  const crewOpts = $derived(crewFilterOptions((d?.swcis ?? []).map((a) => a.crew)));
+  const swcis = $derived((d?.swcis ?? []).filter((a) => (!streams.length || streams.includes(String(a.stream_id))) && (!leads.length || leads.includes(leadOf(a)?.user_id ?? '')) && crewFits(crewSel, a.crew)));
   const sum = (k: string, ini?: number) => swcis.reduce((n, a) => n + (ini === undefined ? Object.values(a.cells) : a.cells[ini] ? [a.cells[ini]] : []).reduce((m, c) => m + (c[k] ?? 0), 0), 0);
   // Filters travel into Explorer, so a number and the list behind it always agree.
-  const link = (q: Record<string, string | number>) => explorerLink({ stream: streams.join(','), owner: leads.join(','), ...q });
+  const link = (q: Record<string, string | number>) => (drill ? drill(q) : explorerLink({ stream: streams.join(','), owner: leads.join(','), crew: crewSel.join(','), ...q }));
   const TILES = [...STAGES.filter((s) => s.value !== 'done'), { value: 'overdue', label: 'Overdue', color: 'var(--error)' }];
   const totalItems = $derived(sum('total'));
 
@@ -178,59 +197,64 @@
     if (a && h) goto(link({ swci: a.id, stage: h.k }));
   }
   function pickDue(p: any) { if (p.dataIndex === 0) goto(link({ stage: 'overdue' })); }
-  function pickLead(p: any) { if (p.data?.who) goto(explorerLink({ stream: streams.join(','), owner: p.data.who, stage: p.data.value ? p.data.stage : undefined })); }
+  function pickLead(p: any) { if (p.data?.who) goto(drill ? drill(p.data.value ? { stage: p.data.stage } : {}) : explorerLink({ stream: streams.join(','), owner: p.data.who, stage: p.data.value ? p.data.stage : undefined })); }
 </script>
 
-<div class="page">
-  <div class="page-head">
-    <div><h1>Control Tower</h1><div class="sub">{#if d}{sum('total')} items · {swcis.length} SWCIs · {sum('total') ? Math.round((100 * sum('done')) / sum('total')) : 0}% done{/if}</div></div>
-    <div class="row">
+<div class:page={!embedded} class:dense={!embedded}>
+  <div class="page-head" class:emb={embedded}>
+    <div class="hl">{#if !embedded}<h1>Control Tower</h1>{/if}<div class="hrow"><div class="sub">{#if d}{sum('total')} items · {swcis.length} SWCIs · {sum('total') ? Math.round((100 * sum('done')) / sum('total')) : 0}% done{/if}</div>
+    <!-- Filters sit with the summary on the left, not pushed to the far edge where they get cut off. -->
+    <div class="flt">
       {#if streamOpts.length > 1}<FilterMenu label="Stream" selected={streams} options={streamOpts} onchange={(v) => set('stream', v)} />{/if}
+      {#if !drill && (crewOpts.length > 1 || crewSel.length)}<FilterMenu label="Crew" selected={crewSel} options={crewOpts} onchange={(v) => set('crew', v)} />{/if}
       {#if leadOpts.length > 1}<FilterMenu label="Lead" selected={leads} options={leadOpts} onchange={(v) => set('lead', v)} />{/if}
-      {#if streams.length || leads.length}<button class="btn ghost sm" onclick={() => goto('/', { replaceState: true })}>Clear</button>{/if}
-    </div>
+      {#if streams.length || leads.length || crewSel.length}<button class="btn ghost sm" onclick={clearFilters}>Clear</button>{/if}
+    </div></div></div>
   </div>
 
   {#if error && !d}<div class="card empty"><strong>Couldn't load the Control Tower</strong>{error}<br /><br /><button class="btn sm" onclick={load}>Retry</button></div>
   {:else if !d}<div class="skeleton" style="height:90px;margin-bottom:12px"></div><div class="skeleton" style="height:220px;margin-bottom:12px"></div><div class="skeleton" style="height:300px"></div>
-  {:else if !d.swcis.length}<div class="card empty"><strong>No SWCIs yet</strong>Add SWCIs under Administration → SWCIs, then put initiative rows on them.</div>
+  {:else if !d.swcis.length}<div class="card empty"><strong>No SWCIs yet</strong>{drill ? 'Nothing to show until the crew has SWCIs with initiative rows on them.' : 'Add SWCIs under Administration → SWCIs, then put initiative rows on them.'}</div>
   {:else}
     <div class="tiles">
       {#each TILES as t (t.value)}{@const n = sum(t.value)}
-        <a class="card tile" style="--k:{t.color}" href={link({ stage: t.value })}><span><i style="background:{t.color}"></i>{t.label}</span><b class:zero={!n} class:hot={n && (t.value === 'overdue' || t.value === 'blocked')} style="--c:{t.color}">{n}</b></a>
+        <a class="card tile" style="--k:{t.color}" href={t.value === 'verify' ? '/work?tab=verify' : link({ stage: t.value })} title={t.value === 'verify' ? 'Signed off, waiting for the Risk team to close them externally' : undefined}><i style="background:{t.color}"></i><b class:zero={!n} class:hot={n && (t.value === 'overdue' || t.value === 'blocked')} style="--c:{t.color}">{n}</b><span>{t.label}</span></a>
       {/each}
     </div>
     {#if d.truncated}<p class="muted small">There are more rows than can be counted at once, so these numbers are incomplete.</p>{/if}
 
-    <InitiativeCounts {d} {swcis} {link} filtered={!!(streams.length || leads.length)} />
+    <InitiativeCounts {d} {swcis} {link} filtered={!!(streams.length || leads.length || crewSel.length)} nameHref={iniHref} />
     {#if totalItems > 0}
       <div class="charts">
-        <ChartCard cls="half" title="Status mix" option={statusOpt} height={250} onpick={pickStatus} />
+        <ChartCard cls="half" title="Status mix" option={statusOpt} height={210} onpick={pickStatus} />
         {#if d.week}
-          <ChartCard cls="half" title="Due in the coming weeks" option={dueOpt} height={240} onpick={pickDue} />
-          {#if arr('fin', 8).some(Boolean)}<ChartCard cls="half" title="Finished per week" option={finOpt} height={240} />
+          <ChartCard cls="half" title="Due in the coming weeks" option={dueOpt} height={200} onpick={pickDue} />
+          {#if arr('fin', 8).some(Boolean)}<ChartCard cls="half" title="Finished per week" option={finOpt} height={200} />
           {:else}<div class="card half nofin"><div class="card-head"><h3>Finished per week</h3></div><div class="empty"><strong>Nothing finished in the last 8 weeks</strong>Items appear here once they are signed off and done.</div></div>{/if}
         {/if}
-        {#if byLead.length}<ChartCard cls="half" title="Open work by lead{byLead.length > LEAD_MAX ? ` · ${LEAD_MAX} of ${byLead.length}, most overdue first` : ''}" option={leadOpt} height={Math.max(240, 60 + Math.min(LEAD_MAX, byLead.length) * 32)} onpick={pickLead} />{/if}
-        {#if heatApps.length}<ChartCard cls="full" title="SWCIs needing attention{heatOpen.length > HEAT_MAX ? ` · ${HEAT_MAX} of ${heatOpen.length}` : ''}" option={heatOpt} height={44 + heatApps.length * 28} onpick={pickHeat} />{/if}
+        {#if byLead.length}<ChartCard cls="half" title="Open work by lead{byLead.length > LEAD_MAX ? ` · ${LEAD_MAX} of ${byLead.length}, most overdue first` : ''}" option={leadOpt} height={Math.max(200, 50 + Math.min(LEAD_MAX, byLead.length) * 26)} onpick={pickLead} />{/if}
+        {#if heatApps.length}<ChartCard cls="full" title="SWCIs needing attention{heatOpen.length > HEAT_MAX ? ` · ${HEAT_MAX} of ${heatOpen.length}` : ''}" option={heatOpt} height={40 + heatApps.length * 24} onpick={pickHeat} />{/if}
       </div>
     {/if}
 
     {#if card}<ScorePanel {card} ids={new Set(swcis.map((a) => a.id))} onopen={(id) => (scoreId = id)} />{/if}
-    <SwciCounts {d} {swcis} {link} scores={card} onscore={(id) => (scoreId = id)} />
+    <SwciCounts {d} {swcis} {link} scores={card} onscore={(id) => (scoreId = id)} nameHref={swciHref} readOnly={!!drill} />
   {/if}
 </div>
 {#if scoreId !== null}<ScoreDialog id={scoreId} period={card?.period.key} onclose={() => (scoreId = null)} />{/if}
 
 <style>
-  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(124px, 1fr)); gap: 12px; margin-bottom: 14px; }
-  .tile { display: flex; flex-direction: column; gap: 8px; padding: 15px 16px; color: inherit; text-decoration: none; }
+  .emb { margin-top: -4px; } .emb .sub { margin: 0; }
+  .hl { min-width: 0; } .hrow { display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap; margin-top: 3px; } .hrow .sub { margin: 0; }
+  .flt { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; } .flt:empty { display: none; }
+  .tiles { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .tile { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px 0 10px; border-radius: 9px; color: inherit; text-decoration: none; }
   .tile:hover { text-decoration: none; }
-  .tile span { display: flex; align-items: center; gap: 6px; color: var(--text-2); font-size: var(--text-md); font-weight: 600; }
-  .tile i { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; }
-  .tile b { font-family: var(--font-display); font-size: 28px; font-weight: 600; letter-spacing: -.03em; line-height: 1; font-variant-numeric: tabular-nums; } .tile b.zero { color: var(--text-4); } .tile b.hot { color: var(--c); }
+  .tile span { color: var(--text-3); font-size: var(--text-md); font-weight: 500; white-space: nowrap; }
+  .tile i { width: 7px; height: 7px; border-radius: 50%; flex: none; display: inline-block; }
+  .tile b { font-size: 14px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; } .tile b.zero { color: var(--text-4); } .tile b.hot { color: var(--c); }
   .charts {
-    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px;
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px;
   }
   .charts :global(.half) { min-width: 0; }
   .nofin { display: flex; flex-direction: column; } .nofin .empty { margin: auto; }

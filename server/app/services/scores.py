@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 
 from sqlalchemy import and_, func, insert, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -16,7 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from app.core.context import today, utcnow
 from app.core.errors import Forbidden, NotFound, ValidationFailed, field_error
 from app.db.tables import (app_user, application, audit_event, initiative, initiative_item, swci_lead, swci_score, swci_score_note,
-                           work_priority as wp, work_update)
+                           team_member, work_priority as wp, work_update)
 from app.security.principal import Principal
 from app.services import audit, scoring, streams
 from app.services.inbox import notify
@@ -26,6 +26,7 @@ FREEZE_AFTER = 3            # days after the end: last reports get in, then it i
 TREND = {"quarter": 8, "half": 6, "year": 4}
 KINDS = ("quarter", "half", "year")
 MAX_NOTE = 2000
+RECAP_WITHIN = 21           # days after a quarter ends: later than that (a first run, a backlog), no recap is sent
 
 
 class Scores:
@@ -43,8 +44,10 @@ class Scores:
 
     def _apps(self, conn, p: Principal) -> list[dict]:
         """SWCIs the caller may compare: all for admins, otherwise those of the streams they lead or are risk team in."""
-        q = select(application.c.id, application.c.swci, application.c.name, application.c.stream_id).order_by(application.c.swci)
-        if not streams.everything(p):
+        q = select(application.c.id, application.c.swci, application.c.name, application.c.stream_id, application.c.crew_id, application.c.crew).order_by(application.c.swci)
+        if p.is_crew:
+            q = q.where(streams.apps(p))
+        elif not streams.everything(p):
             q = q.where(application.c.stream_id.in_(streams.mine(p) if self.prio._is_admin(p) else (self.prio._led(conn, p) | self.prio._team(conn, p)) or {-1}))
         return [dict(r) for r in conn.execute(q).mappings()]
 
@@ -113,6 +116,16 @@ class Scores:
                 "weight": scoring.WEIGHT.get(w["ini_prio"], 1.0), "due": d.isoformat(), "moved": moved, "assignee": w["assignee"], "carry": carry})
         return out
 
+    @staticmethod
+    def _chased(conn, key: str, app_ids: list[int]) -> dict[int, int]:
+        """Per SWCI: how often the risk team chased its items during the period (whether or not they can be judged yet)."""
+        start, end = scoring.period(key)
+        q = select(wp.c.application_id, func.count()).select_from(work_update.join(wp, wp.c.id == work_update.c.priority_id)).where(
+            work_update.c.action == "chased", work_update.c.at >= datetime.combine(start, time.min), work_update.c.at <= datetime.combine(end, time.max))
+        if len(app_ids) <= 900:
+            q = q.where(wp.c.application_id.in_(app_ids or [-1]))
+        return dict(conn.execute(q.group_by(wp.c.application_id)).all())
+
     def _frozen(self, conn, keys: list[str], app_ids: list[int] | None = None, detail: bool = False) -> dict[tuple[int, str], dict]:
         c = swci_score.c
         q = select(c.id, c.application_id, c.period, c.lead, c.detail, c.rules, c.frozen_at).where(c.period.in_(keys))
@@ -150,6 +163,69 @@ class Scores:
                 "running": e >= today(), "frozen": frozen, "previous": scoring.previous(key), "parts": [
                     {"key": k, "label": lb, "weight": w} for k, lb, w in scoring.PARTS], "min_items": scoring.MIN_ITEMS}
 
+    def _streaks(self, conn, key: str, now: dict[int, dict]) -> dict[int, int]:
+        """Per SWCI: periods in a row with a score and nothing late, ending with this one."""
+        keys, k = [], key
+        for _ in range(TREND[scoring.kind_of(key)]):
+            k = scoring.previous(k)
+            keys.append(k)
+        clean = [a for a, x in now.items() if x.get("score") is not None and not x.get("late")]
+        fz = self._frozen(conn, keys, clean) if clean else {}
+        out = {}
+        for a in clean:
+            n = 1
+            for k in keys:
+                x = (fz.get((a, k)) or {}).get("agg")
+                if not x or x.get("score") is None or x.get("late"):
+                    break
+                n += 1
+            out[a] = n
+        return out
+
+    @staticmethod
+    def _standouts(items: list[dict]) -> tuple[set[int], set[int]]:
+        """Per stream: the top score, and the biggest rise (at least scoring.IMPROVED), where two or more SWCIs have a score."""
+        by: dict[int | None, list[dict]] = {}
+        for i in items:
+            if i["score"] is not None:
+                by.setdefault(i["application"]["stream_id"], []).append(i)
+        top, up = set(), set()
+        for xs in by.values():
+            if len(xs) < 2:
+                continue
+            best = max(x["score"] for x in xs)
+            top |= {x["application"]["id"] for x in xs if x["score"] == best}
+            rise = max((x["change"] for x in xs if x["change"] is not None), default=None)
+            if rise is not None and rise >= scoring.IMPROVED:
+                up |= {x["application"]["id"] for x in xs if x["change"] == rise}
+        return top, up
+
+    @staticmethod
+    def _crews(items: list[dict]) -> list[dict]:
+        """Crew leaderboard: each crew's average over its SWCIs with a score, against the period before."""
+        by: dict[int, list[dict]] = {}
+        for i in items:
+            if i["application"]["crew_id"]:
+                by.setdefault(i["application"]["crew_id"], []).append(i)
+        out = []
+        for cid, xs in by.items():
+            now = [x["score"] for x in xs if x["score"] is not None]
+            was = [x["previous"] for x in xs if x["previous"] is not None]
+            avg = round(sum(now) / len(now)) if now else None
+            before = round(sum(was) / len(was)) if was else None
+            out.append({"crew_id": cid, "crew": xs[0]["application"]["crew"], "stream_id": xs[0]["application"]["stream_id"], "swcis": len(xs),
+                        "scored": len(now), "score": avg, "grade": scoring.grade(avg), "previous": before,
+                        "change": avg - before if avg is not None and before is not None else None,
+                        "late": sum(x["late"] for x in xs), "chased": sum(x["chased"] for x in xs),
+                        "badges": sum(len(x["badges"]) for x in xs)})
+        out.sort(key=lambda c: (c["score"] is None, -(c["score"] or 0), c["crew"] or ""))
+        rank = 0
+        for n, c in enumerate(out, 1):
+            if c["score"] is not None:
+                rank = n if n == 1 or c["score"] != out[n - 2]["score"] else rank
+                c["rank"] = rank
+        return out
+
     def _leads(self, conn, ids: list[int]) -> dict[int, dict]:
         want = set(ids)
         return {a: next((x for x in xs if x["is_default"]), None) for a, xs in self.prio._leads(conn, ids[0] if len(ids) == 1 else None).items() if a in want}
@@ -165,15 +241,23 @@ class Scores:
             ids = [a["id"] for a in apps]
             now, before = self._period(conn, key, ids, ini), self._period(conn, scoring.previous(key), ids, ini)
             leads = self._leads(conn, ids)
+            chased = self._chased(conn, key, ids)
             items = []
             for a in apps:
                 x, b = now.get(a["id"]), before.get(a["id"])
                 sc, pr = (x or {}).get("score"), (b or {}).get("score")
                 worst = sorted((r for r in (x or {}).get("rows", []) if r["why"]), key=lambda r: (r["on_time"], -r["weight"]))[:3]
-                items.append({"application": {k: a[k] for k in ("id", "swci", "name", "stream_id")}, "lead": leads.get(a["id"]),
+                items.append({"application": {k: a[k] for k in ("id", "swci", "name", "stream_id", "crew_id", "crew")}, "lead": leads.get(a["id"]),
                               "score": sc, "grade": (x or {}).get("grade"), "previous": pr, "change": sc - pr if sc is not None and pr is not None else None,
                               "items": (x or {}).get("items", 0), "late": (x or {}).get("late", 0), "carried": (x or {}).get("carried", 0),
+                              "chased": chased.get(a["id"], 0),
                               "parts": (x or {}).get("parts") or {}, "why": ["%s: %s" % (r["title"], ", ".join(r["why"])) for r in worst]})
+            streak = self._streaks(conn, key, now)
+            top, up = self._standouts(items)
+            kind = scoring.kind_of(key)
+            for i in items:
+                a = i["application"]["id"]
+                i["badges"] = scoring.badges(now.get(a), kind=kind, streak=streak.get(a, 0), chased=i["chased"], top=a in top, improved=a in up)
             scored = sorted((i for i in items if i["score"] is not None), key=lambda i: (-i["score"], i["application"]["swci"]))
             rank = 0
             for n, i in enumerate(scored, 1):
@@ -181,7 +265,7 @@ class Scores:
                 i["rank"] = rank
             inis = sorted({(r["initiative"], r["initiative_name"]) for x in now.values() for r in x["rows"] if r["initiative"]}, key=lambda t: t[1] or "")
             frozen = bool(conn.execute(select(swci_score.c.id).where(swci_score.c.period == key).limit(1)).first())
-            return {"period": self._info(key, frozen), "items": items, "initiatives": [{"id": i, "name": n} for i, n in inis],
+            return {"period": self._info(key, frozen), "items": items, "initiatives": [{"id": i, "name": n} for i, n in inis], "crews": self._crews(items),
                     "average": round(sum(i["score"] for i in scored) / len(scored)) if scored else None}
 
     def detail(self, p: Principal, app_id: int, key: str | None = None) -> dict:
@@ -227,14 +311,21 @@ class Scores:
     def mine(self, p: Principal) -> dict:
         """The caller's own SWCIs: this quarter so far and the last one. No ranking, no averages."""
         with self.db.read() as conn:
-            ids = sorted(self.prio._my_apps(conn, p))
-            key = scoring.key_for(today(), "quarter")
-            now, before = self._period(conn, key, ids), self._period(conn, scoring.previous(key), ids)
-            apps = conn.execute(select(application.c.id, application.c.swci, application.c.name).where(
-                application.c.id.in_(ids or [-1])).order_by(application.c.swci)).mappings().all()
-            none = {"score": None, "grade": None, "items": 0, "late": 0}
-            return {"period": self._info(key, False), "items": [{
-                "application": dict(a), **{k: (now.get(a["id"]) or none)[k] for k in none}, "previous": (before.get(a["id"]) or none)["score"]} for a in apps]}
+            return self.of_apps(conn, sorted(self.prio._my_apps(conn, p)))
+
+    def of_apps(self, conn, ids: list[int], leads: bool = False) -> dict:
+        """These SWCIs, this quarter so far and the last one. The caller decides who may see them."""
+        key = scoring.key_for(today(), "quarter")
+        now, before = self._period(conn, key, ids), self._period(conn, scoring.previous(key), ids)
+        apps = conn.execute(select(application.c.id, application.c.swci, application.c.name).where(
+            application.c.id.in_(ids or [-1])).order_by(application.c.swci)).mappings().all()
+        none = {"score": None, "grade": None, "items": 0, "late": 0}
+        who = self._leads(conn, ids) if leads and ids else {}
+        streak, chased = (self._streaks(conn, key, now), self._chased(conn, key, ids)) if ids else ({}, {})
+        return {"period": self._info(key, False), "items": [{
+            "application": dict(a), **{k: (now.get(a["id"]) or none)[k] for k in none}, "previous": (before.get(a["id"]) or none)["score"],
+            "badges": scoring.badges(now.get(a["id"]), streak=streak.get(a["id"], 0), chased=chased.get(a["id"], 0)),
+            **({"lead": who.get(a["id"])} if leads else {})} for a in apps]}
 
     # ── notes: a lead may dispute, the risk team may answer ──────────
 
@@ -296,4 +387,52 @@ class Scores:
         except IntegrityError:
             return 0                            # another process was first
         log.info("scores frozen: %s, %d SWCIs", key, len(vals))
+        if scoring.kind_of(key) == "quarter" and (today() - scoring.period(key)[1]).days <= RECAP_WITHIN:
+            try:
+                self._recap(key)
+            except Exception:  # noqa: BLE001 - the scores are fixed either way; a recap is a nicety
+                log.exception("quarter recap failed: %s", key)
         return len(vals)
+
+    def _recap(self, key: str) -> None:
+        """A quarter just fixed: each SWCI lead hears how their SWCIs did, and each stream's leads how the stream did."""
+        prev, what = scoring.previous(key), scoring.label(key)
+        with self.db.begin() as conn:
+            got = {a: x for (a, _), x in self._frozen(conn, [key]).items()}
+            was = {a: x["agg"].get("score") for (a, _), x in self._frozen(conn, [prev], list(got)).items()}
+            apps = {r["id"]: dict(r) for r in conn.execute(select(application.c.id, application.c.swci, application.c.stream_id).where(
+                application.c.id.in_(list(got) or [-1]))).mappings()}
+            chased = self._chased(conn, key, list(got))
+            streak = self._streaks(conn, key, {a: x["agg"] for a, x in got.items()})
+            items = [{"application": {"id": a, "stream_id": apps[a]["stream_id"]}, "score": x["agg"]["score"],
+                      "change": x["agg"]["score"] - was[a] if x["agg"]["score"] is not None and was.get(a) is not None else None}
+                     for a, x in got.items() if a in apps]
+            top, up = self._standouts(items)
+            lines: dict[int, str] = {}
+            for a, x in got.items():
+                agg = x["agg"]
+                if a not in apps or agg["score"] is None:
+                    continue
+                won = scoring.badges(agg, streak=streak.get(a, 0), chased=chased.get(a, 0), top=a in top, improved=a in up)
+                ch = agg["score"] - was[a] if was.get(a) is not None else None
+                lines[a] = "%s %d (%s)%s%s" % (apps[a]["swci"], agg["score"], agg["grade"], "" if ch is None else ", %+d" % ch,
+                                               " · " + ", ".join(b["label"] for b in won) if won else "")
+            mine: dict[str, list[int]] = {}
+            for a, u in conn.execute(select(swci_lead.c.application_id, swci_lead.c.user_id).where(swci_lead.c.application_id.in_(list(lines) or [-1]))).all():
+                mine.setdefault(u.lower(), []).append(a)
+            for u, xs in mine.items():
+                xs.sort(key=lambda a: apps[a]["swci"])
+                notify(conn, [u], kind="work", risk_id=None, actor="system:scores", title="Your %s recap · %s" % (what, "; ".join(lines[a] for a in xs[:3])),
+                       body="; ".join(lines[a] for a in xs) + ". Open My scores for the reasons.")
+            for sid in {apps[a]["stream_id"] for a in lines if apps[a]["stream_id"]}:
+                xs = sorted((a for a in lines if apps[a]["stream_id"] == sid), key=lambda a: -got[a]["agg"]["score"])
+                avg = round(sum(got[a]["agg"]["score"] for a in xs) / len(xs))
+                best = ", ".join(apps[a]["swci"] for a in xs if a in top)
+                rise = ", ".join(apps[a]["swci"] for a in xs if a in up)
+                notify(conn, self.prio._stream_leads(conn, sid) | self._stream_heads(conn, sid), kind="work", risk_id=None, actor="system:scores",
+                       title="%s recap · average %d over %d SWCIs" % (what, avg, len(xs)),
+                       body="Top: %s.%s Open the Scorecard for the ranking and the crews." % (best or "—", " Most improved: %s." % rise if rise else ""))
+
+    @staticmethod
+    def _stream_heads(conn, sid: int) -> set[str]:
+        return {u.lower() for (u,) in conn.execute(select(team_member.c.user_id).where(team_member.c.team_id == sid, team_member.c.role == "stream_lead"))}

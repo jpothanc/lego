@@ -13,9 +13,17 @@ export async function refreshInbox() {
   } catch { /* offline / signed out: keep last value */ }
 }
 
+/** While live updates are connected (live.svelte.ts) the poll is only a safety net: every 5 minutes. */
+export const pollGate = { live: () => false };
+let lastPoll = 0;
+
 export function startInboxPolling(everyMs = 45000) {
   if (timer) return;
   refreshInbox();
-  timer = setInterval(() => { if (document.visibilityState === 'visible') refreshInbox(); }, everyMs);
+  timer = setInterval(() => {
+    if (document.visibilityState !== 'visible' || (pollGate.live() && Date.now() - lastPoll < 300_000)) return;
+    lastPoll = Date.now();
+    refreshInbox();
+  }, everyMs);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshInbox(); });
 }

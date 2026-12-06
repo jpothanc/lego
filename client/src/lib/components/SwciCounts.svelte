@@ -5,7 +5,8 @@
   import { gradeColor, type Scorecard } from '$lib/score';
   import { teamOf } from '$lib/session.svelte';
 
-  let { d, swcis, link, scores = null, onscore }: { d: Tower; swcis: TowerSwci[]; link: (q: Record<string, string | number>) => string; scores?: Scorecard | null; onscore?: (id: number) => void } = $props();
+  let { d, swcis, link, scores = null, onscore, nameHref = (id: number) => '/work/' + id, readOnly = false }: { d: Tower; swcis: TowerSwci[]; link: (q: Record<string, string | number>) => string;
+    scores?: Scorecard | null; onscore?: (id: number) => void; nameHref?: (id: number) => string; readOnly?: boolean } = $props();
   const score = $derived(new Map((scores?.items ?? []).map((x) => [x.application.id, x])));
   const gradeOf = (id: number) => { const x = score.get(id); return x?.grade ? { text: x.grade, color: gradeColor(x.grade), hint: `Diligence ${x.score} in ${scores!.period.label}${scores!.period.running ? ' so far' : ''}`, open: () => onscore?.(id) } : undefined; };
   // The first that applies: what somebody has to act on next.
@@ -21,7 +22,7 @@
     for (const c of Object.values(a.cells)) { for (const g of GROUPS) for (const s of g.stages) n[g.k] += c[s] ?? 0; total += c.total ?? 0; overdue += c.overdue ?? 0; }
     const kind = !total ? 'none' : n.done === total ? 'done' : overdue ? 'overdue' : n.block ? 'blocked' : n.wait ? 'wait' : n.prog ? 'prog' : 'todo';
     const lead = a.leads.find((l) => l.is_default)?.display_name ?? 'No lead', dl = a.next_due ? left(a.next_due) : null;
-    return { id: a.id, name: a.swci, href: '/work/' + a.id, sub: `${a.name} · ${lead}`, text: `${a.swci} ${a.name} ${a.leads.map((l) => l.display_name).join(' ')} ${teamOf(a.stream_id)?.name ?? ''}`.toLowerCase(),
+    return { id: a.id, name: a.swci, href: nameHref(a.id), sub: `${a.name} · ${lead}`, text: `${a.swci} ${a.name} ${a.leads.map((l) => l.display_name).join(' ')} ${teamOf(a.stream_id)?.name ?? ''}`.toLowerCase(),
       color: '', mark: '', kind, why: [overdue && `${overdue} overdue`, n.block && `${n.block} blocked`, n.wait && `${n.wait} waiting for the risk team`].filter(Boolean).join('\n') || KINDS[kind].label,
       n, total, overdue, pct: total ? Math.round((100 * n.done) / total) : 0, expected: null, end: a.next_due, endNote: dl === null ? (total && n.done < total ? 'Nothing planned' : '') : dl < 0 ? `${-dl} days late` : dl === 0 ? 'Due today' : `${dl} days left`,
       endTone: dl === null ? '' : dl < 0 ? 'late' : dl <= 7 ? 'soon' : '', weight: [overdue, n.block, n.wait, total - n.done], grade: gradeOf(a.id) };
@@ -37,8 +38,8 @@
   {#snippet more(l: StatusLine)}{@const xs = inis(l.id)}
     <div class="wy"><b>{xs.length ? `${xs.length} initiative${xs.length === 1 ? '' : 's'}` : 'No initiative has items for this SWCI'}</b>
       <div class="g">{#each xs.slice(0, MAX) as { i, c } (i.id)}<a href={link({ ini: i.id, swci: l.id })}><i style="background:{i.color}"></i><span>{i.name}</span><em>{c.done}/{c.total}</em>{#if c.overdue}<small style="color:var(--error)">{c.overdue} overdue</small>{/if}{#if c.blocked}<small style="color:var(--blocked)">{c.blocked} blocked</small>{/if}</a>{/each}</div>
-      {#if xs.length > MAX}<a class="small" href={link({ swci: l.id })}>and {xs.length - MAX} more in Explorer →</a>{/if}
-      <a class="small" href={l.href}>Open {l.name}: prioritise, alert, email →</a></div>
+      {#if xs.length > MAX}<a class="small" href={link({ swci: l.id })}>and {xs.length - MAX} more{readOnly ? '' : ' in Explorer'} →</a>{/if}
+      {#if !readOnly}<a class="small" href={l.href}>Open {l.name}: prioritise, alert, email →</a>{/if}</div>
   {/snippet}
 </StatusTable>
 

@@ -181,12 +181,12 @@ def test_sample_dates_move_by_whole_weeks(empty, tmp_path):
 
 @pytest.mark.parametrize("file,change,says", [
     ("sample/work_priority.csv", lambda t: re.sub(r"2026-12-\d\d", "31/12/2026", t, count=1), "not a date like"),
-    ("sample/app_user.csv", lambda t: t + "x.y,X,,user,maybe,,,,,\n", "should be yes or no"),
-    ("sample/app_user.csv", lambda t: t + "B.LEE,Twice,,user,yes,,,,,\n", "the same user_id"),
-    ("sample/app_user.csv", lambda t: t + "dev.admin,D,,admin,yes,,,,,\n", "development sign-in"),
+    ("sample/app_user.csv", lambda t: t + "x.y,X,,user,,maybe,,,,,,,\n", "should be yes or no"),
+    ("sample/app_user.csv", lambda t: t + "B.LEE,Twice,,user,,yes,,,,,,,\n", "the same user_id"),
+    ("sample/app_user.csv", lambda t: t + "dev.admin,D,,admin,,yes,,,,,,,\n", "development sign-in"),
     ("sample/app_user.csv", lambda t: t + "x.y,X,user\n", "cells, but"),
-    ("sample/app_user.csv", lambda t: t + "x.y,,,user,yes,,,,,\n", "display_name is required"),
-    ("sample/app_user.csv", lambda t: t + "x.y,%s,,user,yes,,,,,\n" % ("X" * 300), "at most 200 fit"),
+    ("sample/app_user.csv", lambda t: t + "x.y,,,user,,yes,,,,,,,\n", "display_name is required"),
+    ("sample/app_user.csv", lambda t: t + "x.y,%s,,user,,yes,,,,,,,\n" % ("X" * 300), "at most 200 fit"),
     ("sample/team_member.csv", lambda t: t.replace("b.lee", "nobody", 1), "user_id nobody is not in app_user.csv"),
     ("sample/initiative_item.csv", lambda t: t.replace('"{', '"{{', 1), "not valid JSON"),
     ("config/status.csv", lambda t: t.replace("code,", "kode,", 1), "unknown or repeated column kode"),
@@ -206,7 +206,7 @@ def test_bad_files_say_where_and_load_nothing(empty, tmp_path, file, change, say
 
 def test_new_rows_need_little(empty, tmp_path):
     root = _copy(tmp_path)
-    for name, row in (("app_user", "x.y,Xenia Müller,,swci_lead,yes,,,,,"), ):
+    for name, row in (("app_user", "x.y,Xenia Müller,,swci_lead,,yes,,,,,,,"), ):
         f = root / "sample" / (name + ".csv")
         f.write_text(f.read_text(encoding="utf-8-sig") + row + "\n", encoding="utf-8-sig")
     f = root / "sample" / "team.csv"

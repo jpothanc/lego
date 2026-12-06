@@ -277,7 +277,7 @@
   .sub { font-size: var(--text-sm); color: var(--text-4); }
   .mono { font-family: var(--font-mono); font-size: var(--text-xs); }
   .side { position: sticky; top: calc(var(--header-h) + 12px); min-height: 420px; }
-  .placeholder { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 380px; padding: 28px 20px; text-align: center; color: var(--text-4); } .placeholder strong { color: var(--text-1); font-size: 16px; margin-top: 10px; } .placeholder p { margin: 0; max-width: 30ch; line-height: 1.5; }
+  .placeholder { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 280px; padding: 20px 16px; text-align: center; color: var(--text-4); } .placeholder strong { color: var(--text-1); font-size: 14px; margin-top: 8px; } .placeholder p { margin: 0; max-width: 30ch; line-height: 1.5; }
   .add-block { padding: 10px 12px 14px; border-bottom: 1px solid var(--border-1); display: flex; flex-direction: column; gap: 8px; }
   .section-label { font-size: var(--text-sm); font-weight: 620; color: var(--text-2); }
   .grow { flex: 1; min-width: 0; }

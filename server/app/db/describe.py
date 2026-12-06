@@ -21,10 +21,14 @@ _D = build.DIALECT
 # group -> what it is for, and its tables: what each does, where it is used.
 GROUPS = [
     ("Streams and people", "Who uses Lego, and which stream they belong to. A stream is a wall: people see only their own.", {
-        "app_user": ("Everyone who may use Lego, with their role. Signing in comes from the company; what they may do comes from here.", "Administration > Users & access"),
+        "app_user": ("Everyone who may use Lego, with their role and short login name. With password sign-in on, also a salted one-way hash of their password (never the password).", "Administration > Users & access"),
+        "user_session": ("Browsers signed in with a password. Only a hash of the cookie is kept, so a copy of this table signs nobody in.", "Sign-in"),
+        "usage_event": ("Where people go in Lego and for how long: screens opened, active minutes, features used, sign-ins. Kept 400 days.", "Administration > Usage"),
         "role_permission": ("What the User role may do. The other roles are fixed in code.", "Administration > Users & access"),
         "team": ("The streams.", "Administration > Streams"),
         "team_member": ("Who belongs to a stream, and their role in it.", "Administration > Streams"),
+        "crew": ("Groups of SWCIs inside a stream. Each SWCI is in at most one crew of its own stream.", "Streams > a stream > Crews"),
+        "crew_member": ("Crew leads and members. People with the Crew access level work as risk team in their crews' streams.", "Streams > a stream > Crews"),
     }),
     ("SWCIs", "The software components and the people responsible for them.", {
         "application": ("The SWCIs, each in one stream.", "Administration > SWCIs"),
@@ -94,11 +98,11 @@ GROUPS = [
 
 FILE = [("database.url", "Where the database is and how to sign in to it. A password in it belongs in `LEGO_DB_URL` instead"), ("database.schema", "Schema the tables are in"),
         ("database.pool_size", "Connections kept open"), ("database.echo", "Writes every SQL statement to the log, for looking for problems")]
-SETTING = {"features.risks": "Shows the risk register's screens and reports", "policy.require_reason_on_due_date_extension": "Asks why when a risk's due date moves later", "policy.due_windows": "Steps shown for upcoming dates, in days",
+SETTING = {"auth.passwords": "Password sign-in: everyone signs in with their login name and a password", "auth.session_hours": "Hours someone stays signed in", "features.risks": "Shows the risk register's screens and reports", "policy.require_reason_on_due_date_extension": "Asks why when a risk's due date moves later", "policy.due_windows": "Steps shown for upcoming dates, in days",
            "directory.provider": "People search: local (Lego users) or ldap (Active Directory)", "directory.ldap.url": "Active Directory server", "directory.ldap.base_dn": "Where the people are", "directory.ldap.bind_dn": "Service account",
            "directory.ldap.user_id_attr": "Attribute with the login", "directory.ldap.display_name_attr": "Attribute with the name", "directory.ldap.email_attr": "Attribute with the email", "directory.ldap.department_attr": "Attribute with the department",
-           "directory.ldap.search_filter": "How people are searched; {q} is what was typed", "directory.ldap.page_size": "Most results", "directory.ldap.timeout_seconds": "Seconds before giving up", "cors_origins": "Other websites that may call Lego"}
-ENV = [("LEGO_DB_URL", "Database connection, instead of app.yaml", "No"), ("LEGO_DB_SCHEMA", "Schema, instead of app.yaml", "No"), ("LEGO_AUTH_MODE", "Sign-in: header (company sign-in, the default), dev (everyone is an admin: own machine only), or entra (not built yet)", "Only here"),
+           "directory.ldap.search_filter": "How people are searched; {q} is what was typed", "directory.ldap.page_size": "Most results", "directory.ldap.timeout_seconds": "Seconds before giving up", "cors_origins": "Other websites that may call Lego", "support.url": "Where Get support in About and Help goes: a web page or an email address", "chase.escalate_after": "Days overdue and not reported before the stream leads and risk leads are told (Administration > Email > Reminders); 0 never"}
+ENV = [("LEGO_DB_URL", "Database connection, instead of app.yaml", "No"), ("LEGO_DB_SCHEMA", "Schema, instead of app.yaml", "No"), ("LEGO_AUTH_MODE", "Sign-in: header (company sign-in, the default), dev (everyone is an admin: own machine only), or entra (not built yet)", "Only here"), ("LEGO_AUTH_PASSWORDS", "Password sign-in on or off, whatever Administration > Settings says (false: the way back in when locked out)", "Only here"),
        ("LEGO_LDAP_BIND_PASSWORD", "Password of the directory's service account", "Only here"), ("LEGO_DEV_USER", "Who you are with dev sign-in", "Only here"), ("LEGO_DEV_ROLES", "Roles with dev sign-in", "Only here"),
        ("LEGO_RISKS", "Wins over features.risks", "No"), ("LEGO_DIRECTORY_PROVIDER", "Wins over directory.provider", "No"), ("LEGO_LDAP_URL", "Wins over directory.ldap.url", "No"), ("LEGO_LDAP_BASE_DN", "Wins over directory.ldap.base_dn", "No"),
        ("LEGO_LDAP_BIND_DN", "Wins over directory.ldap.bind_dn", "No"), ("LEGO_CORS_ORIGINS", "Wins over cors_origins; separate with commas", "No"), ("LEGO_BASE_URL", "Wins over the link under Administration > Email", "No"), ("LEGO_SENDMAIL", "Wins over the mail program under Administration > Email", "No"),

@@ -218,3 +218,12 @@ def test_withdrawn_work_counts_for_nobody(w):
     with w["db"].begin() as conn:
         conn.execute(update(wp).where(wp.c.rank == 0).values(state="withdrawn"))
     assert w["c"].get("/api/v1/scores/%d?period=%s" % (w["a"]["id"], last), headers=RL).json()["items"] == 3
+
+
+def test_the_scorecard_names_each_swcis_crew(w):
+    c, A, B = w["c"], w["a"]["id"], w["b"]["id"]
+    cr = c.post("/api/v1/crews", json={"stream_id": w["a"]["stream_id"], "name": "Crew Red"}).json()
+    assert c.put("/api/v1/crews/%d/swcis" % cr["id"], json={"application_ids": [A]}).json()["changed"] == 1
+    apps = {i["application"]["id"]: i["application"] for i in c.get("/api/v1/scores").json()["items"]}
+    assert (apps[A]["crew_id"], apps[A]["crew"]) == (cr["id"], "Crew Red")
+    assert (apps[B]["crew_id"], apps[B]["crew"]) == (None, None)

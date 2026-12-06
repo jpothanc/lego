@@ -57,33 +57,36 @@ class Explorer:
     def __init__(self, db, idata, prio):
         self.db, self.idata, self.prio = db, idata, prio
 
-    def _rows(self, conn, p: Principal, *, closed: bool = True, lean: bool = False, part: str = "") -> list[dict]:
-        """lean: without the rows' own values, for counting."""
+    def _rows(self, conn, p: Principal, *, closed: bool = True, lean: bool = False, part: str = "", scope=None, ini: int | None = None) -> list[dict]:
+        """lean: without the rows' own values, for counting. scope: (SWCIs, initiatives) conditions to use instead of
+        the caller's own (crews: their crews' SWCIs, whatever else the caller may see)."""
         cols = [initiative_item] if not lean else [initiative_item.c[k] for k in ("id", "initiative_id", "application_id", "status", "due_date", "updated_at")]
         q = select(*cols, initiative.c.name.label("ini_name"), initiative.c.color.label("ini_color"), application.c.swci,
-                   application.c.name.label("app_name"), application.c.stream_id.label("app_stream")).select_from(
+                   application.c.name.label("app_name"), application.c.stream_id.label("app_stream"), application.c.crew.label("app_crew")).select_from(
             initiative_item.join(initiative, initiative.c.id == initiative_item.c.initiative_id)
             .join(application, application.c.id == initiative_item.c.application_id)).where(
             initiative.c.active == True, initiative.c.archived_at.is_(None))  # noqa: E712
         if not closed:
             q = q.where(func.coalesce(initiative.c.status, "active") != "complete")
+        if ini is not None:
+            q = q.where(initiative_item.c.initiative_id == ini)
         if part:        # not read at all if it can't be in this part; stage_of still decides
             given = select(wp.c.id).where(wp.c.kind == "item", wp.c.state == "open", wp.c.ref_id == initiative_item.c.id,
                                           wp.c.application_id == initiative_item.c.application_id).exists()
             not_done = initiative_item.c.status != "done"
             q = q.where({"todo": and_(not_done, ~given), "open": or_(not_done, given), "done": ~given}[part])
-        for sc in (self.idata._scope(p), streams.initiatives(p)):
+        for sc in (scope or (self.idata._scope(p), streams.initiatives(p))):
             if sc is not None:
                 q = q.where(sc)
         got = conn.execute(q.order_by(application.c.swci, initiative.c.priority, initiative_item.c.id).limit(MAX_ROWS))
         keys = list(got.keys())
         return [dict(zip(keys, r)) for r in got.all()]
 
-    def rows(self, p: Principal, *, closed: bool = False, part: str = "") -> dict:
+    def rows(self, p: Principal, *, closed: bool = False, part: str = "", ini: int | None = None) -> dict:
         """Explorer's rows. Those of closed (complete) initiatives only with ``closed``, for reports.
         part: "todo" = not prioritised, "open" = everything not done, "done" = the rest; "" = all."""
         with self.db.read() as conn:
-            rows, works, t0 = self._rows(conn, p, closed=closed, part=part), latest_work(conn), today()
+            rows, works, t0 = self._rows(conn, p, closed=closed, part=part, ini=ini), latest_work(conn), today()
             schemas, leads, led, admin = self.prio._schemas(conn), self.prio._leads(conn), self.prio._led(conn, p), self.prio._is_admin(p)
             led, seats = led | self.prio._team(conn, p), streams.ids(conn, p)
             from app.db.tables import initiative_owner
@@ -122,7 +125,7 @@ class Explorer:
                     r["initiative_id"] in owned and (r["app_stream"] is None or r["app_stream"] in seats))
                 items.append({
                     "id": r["id"], "initiative": {"id": r["initiative_id"], "name": r["ini_name"], "color": r["ini_color"]},
-                    "application": {"id": r["application_id"], "swci": r["swci"], "name": r["app_name"]}, "stream_id": r["app_stream"],
+                    "application": {"id": r["application_id"], "swci": r["swci"], "name": r["app_name"], "crew": r["app_crew"]}, "stream_id": r["app_stream"],
                     "item": fields[0]["value"] if fields else "Row", "detail": " · ".join(f["value"] for f in fields[1:3]), "attributes": attrs,
                     "lead": (o or {}).get("assignee") or (lead or {}).get("user_id"),
                     "stage": st, "status": o["status"] if o else None, "overdue": late(st, due, t0),
@@ -137,6 +140,48 @@ class Explorer:
                     "leads": {a: leads.get(a, []) for a in apps},
                     "can_manage_any": admin or bool(led) or bool(owned)}
 
+    def card(self, p: Principal, iid: int, crews: list[dict], manage_streams: list[int] | None = None) -> dict:
+        """One initiative's rows as its board card opens them: by SWCI (each with its rows) and by crew; overdue is a count.
+        crews: the crews the caller can see (services/crews.py), for names, people and who may change them."""
+        data, t0 = self.rows(p, closed=True, ini=iid), today()
+        items, leads = data["items"], data["leads"]
+        app_ids = sorted({r["application"]["id"] for r in items})
+        with self.db.read() as conn:
+            crew_of = dict(conn.execute(select(application.c.id, application.c.crew_id).where(application.c.id.in_(app_ids))).all()) if app_ids else {}
+        names = {u["user_id"].lower(): u["display_name"] for ls in leads.values() for u in ls}
+        who = lambda u: names.get((u or "").lower(), u) if u else None
+        by: dict[int, dict] = {}
+        for r in items:
+            a = r["application"]
+            g = by.setdefault(a["id"], {"application": {"id": a["id"], "swci": a["swci"], "name": a["name"], "stream_id": r["stream_id"]},
+                                        "crew_id": crew_of.get(a["id"]), "crew": a["crew"],
+                                        "leads": [u["display_name"] for u in leads.get(a["id"], [])],
+                                        "rows": 0, "stages": {}, "overdue": 0, "next_due": None, "items": []})
+            g["rows"] += 1
+            g["stages"][r["stage"]] = g["stages"].get(r["stage"], 0) + 1
+            row = {"id": r["id"], "item": r["item"], "detail": r["detail"], "stage": r["stage"], "due_date": r["due_date"],
+                   "overdue": r["overdue"], "lead": r["lead"], "lead_name": who(r["lead"]), "work_id": r["work_id"]}
+            g["items"].append(row)
+            if r["overdue"]:
+                g["overdue"] += 1
+            elif r["due_date"] and r["stage"] not in ("done", "signoff", "verify") and (g["next_due"] is None or r["due_date"] < g["next_due"]):
+                g["next_due"] = r["due_date"]
+        swcis = sorted(by.values(), key=lambda g: (-g["overdue"], g["application"]["swci"]))
+        streams_here = {g["application"]["stream_id"] for g in swcis}
+        mine = [c for c in crews if c["stream_id"] in streams_here]
+        out_crews = []
+        for c in mine:
+            gs = [g for g in swcis if g["crew_id"] == c["id"]]
+            if not gs and not c["active"]:
+                continue
+            out_crews.append({**c, "swcis": [g["application"]["id"] for g in gs], "rows": sum(g["rows"] for g in gs),
+                              "overdue": sum(g["overdue"] for g in gs)})
+        out_crews.sort(key=lambda c: (not c["swcis"], c["name"].lower()))
+        loose = [g["application"]["id"] for g in swcis if not g["crew_id"]]
+        return {"swcis": swcis, "crews": out_crews, "no_crew": loose, "overdue": sum(g["overdue"] for g in swcis), "stages": STAGES,
+                "can_manage_crews": any(c["can_manage"] for c in mine) or bool(set(manage_streams or []) & streams_here),
+                "new_crew_streams": sorted(set(manage_streams or []) & streams_here), "as_of": t0.isoformat()}
+
     def packed(self, p: Principal, part: str = "") -> dict:
         """rows() for the browser: every key and every repeated text once (lib/explorer.ts unpacks it). 4 to 5 times smaller."""
         d = self.rows(p, part=part)
@@ -147,7 +192,7 @@ class Explorer:
         for r in d["items"]:
             i, a = r["initiative"], r["application"]
             inis.setdefault(i["id"], {"name": i["name"], "color": i["color"]})
-            apps.setdefault(a["id"], {"swci": a["swci"], "name": a["name"], "stream_id": r["stream_id"]})
+            apps.setdefault(a["id"], {"swci": a["swci"], "name": a["name"], "stream_id": r["stream_id"], "crew": a["crew"]})
             ks = keys.setdefault(i["id"], [])
             at = r["attributes"]
             for k in at:
@@ -166,24 +211,25 @@ class Explorer:
 
     memo = None         # api/fast.py: Control Tower and Team need the same numbers
 
-    def tower(self, p: Principal, *, closed: bool = False) -> dict:
-        work = lambda: self._tower(p, closed=closed)
-        return self.memo(p, "tower%d" % closed, work) if self.memo else work()
+    def tower(self, p: Principal, *, closed: bool = False, scope=None, key: str = "") -> dict:
+        """scope and key: a narrower set of SWCIs and initiatives (a crew), and a name for it to be kept under."""
+        work = lambda: self._tower(p, closed=closed, scope=scope)
+        return self.memo(p, "tower%d%s" % (closed, key), work) if self.memo else work()
 
-    def _tower(self, p: Principal, *, closed: bool = False) -> dict:
+    def _tower(self, p: Principal, *, closed: bool = False, scope=None) -> dict:
         """Per SWCI and initiative: how many rows are in each status, for the caller's rows. Closed (complete)
         initiatives count only in what was finished per week, or everywhere with ``closed`` (reports)."""
         with self.db.read() as conn:
-            rows, works, t0, leads = self._rows(conn, p, lean=True), None, today(), self.prio._leads(conn)
+            rows, works, t0, leads = self._rows(conn, p, lean=True, scope=scope), None, today(), self.prio._leads(conn)
             q = select(application).order_by(application.c.swci)
             # Admins get None (= every SWCI). Do not call where(None) — that becomes WHERE NULL.
-            va = self.prio._visible_apps(conn, p)
+            va = self.prio._visible_apps(conn, p) if scope is None else scope[0]
             if va is not None:
                 q = q.where(va)
-            swcis = {a["id"]: {"id": a["id"], "swci": a["swci"], "name": a["name"], "stream_id": a["stream_id"], "leads": leads.get(a["id"], []),
+            swcis = {a["id"]: {"id": a["id"], "swci": a["swci"], "name": a["name"], "stream_id": a["stream_id"], "crew": a["crew"], "leads": leads.get(a["id"], []),
                                "next_due": None, "cells": {}} for a in conn.execute(q).mappings().all()}
             works, moved = self._work_and_moves(conn)
-            vi = streams.initiatives(p)
+            vi = streams.initiatives(p) if scope is None else scope[1]
             inis: dict[int, dict] = {i["id"]: {"id": i["id"], "name": i["name"], "color": i["color"],
                                                "target_date": i["target_date"].isoformat() if i["target_date"] else None, "total": 0, "done": 0,
                                                "closed": i["status"] == "complete", "_row": i, "_counts": {s: 0 for s in STAGES}, "_overdue": 0, "_moved": None, "_recent": 0}
@@ -194,7 +240,7 @@ class Explorer:
             for r in rows:
                 a, ini = swcis.get(r["application_id"]), inis[r["initiative_id"]]
                 if a is None:      # a row they own in someone else's stream
-                    a = swcis[r["application_id"]] = {"id": r["application_id"], "swci": r["swci"], "name": r["app_name"], "stream_id": r["app_stream"],
+                    a = swcis[r["application_id"]] = {"id": r["application_id"], "swci": r["swci"], "name": r["app_name"], "stream_id": r["app_stream"], "crew": r["app_crew"],
                                                       "leads": leads.get(r["application_id"], []), "next_due": None, "cells": {}}
                 w = works.get((r["id"], r["application_id"]))
                 st = stage_of(r["status"], w)
@@ -270,7 +316,7 @@ class Explorer:
             cols = [{"key": "swci", "label": "SWCI"}, {"key": "app_name", "label": "Name"}, {"key": "lead", "label": "Lead"}] + [
                 {"key": k, "label": v} for k, v in STAGES.items()] + [{"key": "overdue", "label": "Overdue"}, {"key": "next_due", "label": "Next due"}]
             return cols, [{"swci": a["swci"], "app_name": a["name"], "lead": next((x["display_name"] for x in a["leads"] if x["is_default"]), "no lead"),
-                           "next_due": a["next_due"], "_path": "/work/%d" % a["id"],
+                           "next_due": a["next_due"], "_path": "/work/%d" % a["id"], "_crew": a.get("crew"), "_app": a["id"], "_stream": a["stream_id"],
                            **{k: sum(c.get(k, 0) for c in a["cells"].values()) for k in (*STAGES, "overdue")}} for a in t["swcis"]]
         d, t0 = self.rows(p, closed=True), today()
         names = {x["user_id"]: x["display_name"] for v in d["leads"].values() for x in v}
@@ -281,4 +327,4 @@ class Explorer:
         return self.COLUMNS, [{"swci": i["application"]["swci"], "app_name": i["application"]["name"], "item": i["item"],
                                "initiative": i["initiative"]["name"], "lead": names.get(i["lead"], i["lead"] or "no lead"),
                                "status": STAGES[i["stage"]], "due_date": i["due_date"], "note": i["last_comment"],
-                               "_path": "/work/%d" % i["application"]["id"]} for i in out]
+                               "_path": "/work/%d" % i["application"]["id"], "_crew": i["application"].get("crew"), "_app": i["application"]["id"], "_stream": i["stream_id"]} for i in out]

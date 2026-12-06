@@ -13,9 +13,11 @@
   import { GRADE_FILL, gradeColor, KINDS, keyFor, kindOf, periods, type ScoreDetail, type ScoreRow } from '$lib/score';
   import { toast } from '$lib/toast.svelte';
 
-  let { id, period = keyFor(new Date(), 'quarter'), onclose }: { id: number; period?: string; onclose: () => void } = $props();
+  // inline: in the page (the Scorecard's browse view) instead of a dialog; it follows id and period as they change.
+  let { id, period = keyFor(new Date(), 'quarter'), onclose, inline = false }: { id: number; period?: string; onclose: () => void; inline?: boolean } = $props();
   // svelte-ignore state_referenced_locally
   let key = $state(period);
+  $effect(() => { key = period; });
   let d = $state<ScoreDetail | null>(null);
   let error = $state('');
   let openId = $state<number | null>(null);
@@ -30,7 +32,7 @@
     try { const r = await api.get<ScoreDetail>(`/api/v1/scores/${id}?period=${k}`); if (t === turn) { d = r; error = ''; } }
     catch (e) { if (t === turn) error = (e as Error).message; }
   }
-  $effect(() => { all = false; load(key); });
+  $effect(() => { void id; all = false; writing = false; load(key); });
   const name = (u: string | null) => (u ? (d?.names[u.toLowerCase()] ?? personName(u)) : '–');
   const options = $derived.by(() => { const o = periods(kindOf(key)); return o.some((x) => x.value === key) ? o : [...o, { value: key, label: d?.period.label ?? key }]; });
   const cost = $derived((d?.rows ?? []).filter((r) => r.why.length));
@@ -61,7 +63,16 @@
   }
 </script>
 
-<Modal title={d ? `${d.application.swci} · ${d.application.name}` : 'Score'} {onclose} width={860}>
+{#if inline}
+  <div class="inl" class:stale={!!d && d.application.id !== id}>
+    {#if d}<div class="ih"><b class="mono">{d.application.swci}</b><span>{d.application.name}</span></div>{/if}
+    {@render body()}
+  </div>
+{:else}
+  <Modal title={d ? `${d.application.swci} · ${d.application.name}` : 'Score'} {onclose} width={860}>{@render body()}</Modal>
+{/if}
+
+{#snippet body()}
   {#if error && !d}<div class="empty"><strong>Couldn't load the score</strong>{error}<br /><br /><button class="btn sm" onclick={() => load(key)}>Retry</button></div>
   {:else if !d}<div class="skeleton" style="height:360px"></div>
   {:else}
@@ -97,12 +108,11 @@
       <p>Each item is judged on the date agreed for it. Full marks for reporting it finished by then; after that the mark falls to zero over 30 days. The time the risk team takes to sign off or to send something back never counts. A block reported before the date pauses the clock for up to 14 days. Moving a date counts only if it was moved before it passed. Items pushed back with a reason, withdrawn or never prioritised don't count.</p>
       <p>Items of critical initiatives count double, high ones one and a half times. A is 90 or more, B 75, C 60. The score belongs to the SWCI, not to a person.</p></details>
   {/if}
-</Modal>
+{/snippet}
 {#if openId !== null}<WorkItemDialog id={openId} onclose={() => (openId = null)} onchanged={() => load(key)} />{/if}
 
 <style>
   .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 18px; } .sel { width: 150px; }
-  .seg { display: inline-flex; padding: 3px; border-radius: 11px; background: var(--wash); } .seg button { padding: 5px 12px; border: 0; border-radius: 8px; background: none; color: var(--text-3); font: inherit; font-size: var(--text-md); font-weight: 600; cursor: pointer; } .seg .on { background: var(--bg-elev); color: var(--text-1); box-shadow: var(--shadow-sm); }
   .top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 28px; } .now p { margin: 10px 0 0; } .now p + p { margin-top: 4px; }
   .parts { display: flex; flex-direction: column; gap: 10px; } .part { display: grid; grid-template-columns: 170px minmax(60px, 1fr) 32px; align-items: center; gap: 12px; } .part span { font-size: var(--text-md); font-weight: 600; line-height: 1.3; } .part small { display: block; font-weight: 400; color: var(--text-4); font-size: var(--text-sm); } .part b { text-align: right; font-family: var(--font-display); font-variant-numeric: tabular-nums; }
   .track { height: 8px; border-radius: 5px; background: var(--bg-3); overflow: hidden; } .track i { display: block; height: 100%; border-radius: 5px; }
@@ -111,6 +121,9 @@
   .line { display: flex; align-items: center; gap: 14px; width: 100%; padding: 9px 10px; border: 0; border-radius: 10px; background: none; font: inherit; text-align: left; color: var(--text-1); cursor: pointer; } .line:hover { background: var(--row-hover); }
   .w { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.4; } .w b { font-weight: 600; } .w b, .w small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .y { max-width: 42%; text-align: right; font-size: var(--text-md); color: var(--error); } .y.ok { color: var(--success); } .line em { font-style: normal; font-weight: 650; color: var(--text-4); }
   .note { padding: 8px 0; } .note p { margin: 2px 0 0; white-space: pre-wrap; } textarea { width: 100%; } .acts { margin-top: 8px; }
+  .inl { padding: 14px 18px 18px; transition: opacity .15s; } .inl.stale { opacity: .55; }
+  .ih { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; min-width: 0; } .ih b { font-size: 15px; color: var(--accent); } .ih span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 650; }
+  .inl .bar { margin-bottom: 12px; } .inl h3 { margin-top: 18px; }
   details { margin-top: 22px; color: var(--text-3); } summary { cursor: pointer; font-weight: 600; } details p { margin: 8px 0 0; max-width: 75ch; }
   @media (max-width: 640px) { .top { grid-template-columns: minmax(0, 1fr); gap: 18px; } .part { grid-template-columns: 130px minmax(40px, 1fr) 30px; } .line { flex-wrap: wrap; gap: 4px 12px; } .w { flex-basis: 100%; } .y { max-width: none; text-align: left; } .w small { white-space: normal; } }
 </style>

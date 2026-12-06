@@ -1,8 +1,8 @@
 // App-wide session state: who I am + metadata (lookups and field definitions).
 // Loaded once by the layout; admin screens call reloadMeta() after changes so
 // every screen picks up new fields / tags / statuses without a refresh.
-import { api, qs } from './api';
-import { chosenStream, setStream } from './viewas';
+import { api, forgetKept, qs } from './api';
+import { chosenStream, dropViewAs, setStream, usePasswordViewAs, viewAs } from './viewas';
 import type { Me, Meta } from './types';
 
 export const session = $state({
@@ -11,8 +11,26 @@ export const session = $state({
   error: null as string | null,
   /** 'not_registered' | 'deactivated' when the server refused this login. */
   denied: null as null | { reason: string; message: string },
+  /** Password sign-in is on and nobody is signed in (or their sign-in ended). */
+  signin: false,
   loading: true
 });
+
+if (typeof window !== 'undefined') window.addEventListener('lego:signin', () => { session.signin = true; });
+
+/** After signing in: who it is now, from scratch. */
+export async function signedIn(): Promise<void> {
+  forgetKept();
+  session.signin = false;
+  await loadSession();
+}
+
+export async function signOut(): Promise<void> {
+  try { await api.post('/api/v1/auth/logout'); } catch { /* signed out anyway */ }
+  forgetKept();
+  session.me = null;
+  session.signin = true;
+}
 
 export async function loadSession(): Promise<void> {
   session.loading = true;
@@ -22,12 +40,15 @@ export async function loadSession(): Promise<void> {
     const [me, meta] = await Promise.all([api.get<Me>('/api/v1/me'), api.get<Meta>('/api/v1/meta')]);
     // A stream that was closed, or that this person left: back to everything they have.
     if (chosenStream() && me.streams && !me.stream) { setStream(null); return; }
+    usePasswordViewAs(!!me.signed_in_with_password);
+    if (me.signed_in_with_password && viewAs() && !me.viewed_by) dropViewAs();     // no longer honoured: back to you
     session.me = me;
     session.meta = meta;
-    if (!isSwciLead()) { loadPeople(); loadMyTeams(); }
+    if (!isRestricted()) { loadPeople(); loadMyTeams(); }
   } catch (e) {
     const d = (e as any)?.details;
-    if ((e as any)?.status === 403 && d?.reason) session.denied = { reason: d.reason, message: (e as Error).message };
+    if ((e as any)?.status === 401 && d?.reason === 'signin') session.signin = true;
+    else if ((e as any)?.status === 403 && d?.reason) session.denied = { reason: d.reason, message: (e as Error).message };
     else session.error = (e as Error).message;
   } finally {
     session.loading = false;
@@ -43,9 +64,25 @@ export function isSwciLead(): boolean {
   return session.me?.role === 'swci_lead';
 }
 
-/** Risk team access level: same view as a risk lead; drives assigned initiatives. */
+/** The Crew access level: risk team in their crews' streams, with the Crew view as home. */
+export function isCrew(): boolean {
+  return session.me?.role === 'crew';
+}
+
+/** An access level with a fixed, small shell (SWCI lead): no search, no quick add, no people lists. */
+export function isRestricted(): boolean {
+  return isSwciLead();
+}
+
+/** In a crew but in no stream (and not Crew access): the Crews screen (and their own SWCI work) is what they have. */
+export function isCrewOnly(): boolean {
+  const m = session.me;
+  return !!m && m.role !== 'crew' && m.role !== 'swci_lead' && !!m.crews?.length && !m.streams?.length && !m.sees_all_streams;
+}
+
+/** Risk team access level (and Crew, which is risk team plus a crew view): same view as a risk lead; drives assigned initiatives. */
 export function isRiskMember(): boolean {
-  return session.me?.role === 'risk_member';
+  return session.me?.role === 'risk_member' || session.me?.role === 'crew';
 }
 
 /** The risk register's screens (config: features.risks). Hidden, not removed. */
@@ -53,8 +90,19 @@ export function risksOn(): boolean {
   return !!session.me?.features?.risks;
 }
 
+/** Administration > Settings > Support, as a link: a web page, or an email address. */
+export function supportLink(): string | null {
+  const s = session.me?.support?.trim();
+  return !s ? null : /^https?:\/\//i.test(s) || s.startsWith('mailto:') ? s : `mailto:${s}?subject=${encodeURIComponent('Lego support')}`;
+}
+
 export function can(perm: string): boolean {
   return !!session.me?.permissions.includes(perm);
+}
+
+/** Users & access: Admins for everyone, a stream admin for the people of their streams (server: UserService._scope). */
+export function managesUsers(): boolean {
+  return can('admin.users') || !!session.me?.admin_of?.length;
 }
 
 // Lookup helpers — tolerate unknown codes (deactivated or deleted later).

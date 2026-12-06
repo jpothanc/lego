@@ -40,5 +40,5 @@
 
 <style>
   .sc { overflow-x: auto; margin-top: 18px; } table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; } th, td { height: 44px; padding: 0 10px; text-align: center; white-space: nowrap; } .l { text-align: left; }
-  td { border-top: 1px solid var(--line-soft); } th button { border: 0; background: none; padding: 0; font-family: var(--font-mono); font-size: 13px; font-weight: 650; color: var(--accent); cursor: pointer; } th small { display: block; max-width: 130px; margin: 0 auto; overflow: hidden; text-overflow: ellipsis; font-weight: 400; color: var(--text-4); } td small { color: var(--text-4); }
+  td { border-top: 1px solid var(--line-soft); } th button { border: 0; background: none; padding: 0; font-family: var(--font-mono); font-size: var(--text-id); font-weight: 650; color: var(--accent); cursor: pointer; } th small { display: block; max-width: 130px; margin: 0 auto; overflow: hidden; text-overflow: ellipsis; font-weight: 400; color: var(--text-4); } td small { color: var(--text-4); }
 </style>

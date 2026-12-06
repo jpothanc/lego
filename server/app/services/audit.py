@@ -9,7 +9,8 @@ from typing import Any, Iterable
 from sqlalchemy import insert, select
 from sqlalchemy.engine import Connection
 
-from app.core.context import client_ip, correlation_id, user_agent, utcnow
+from app.services import live
+from app.core.context import acting, client_ip, correlation_id, user_agent, utcnow
 from app.db.tables import audit_event
 
 
@@ -49,7 +50,10 @@ def write(
         correlation_id=correlation_id.get(),
         client_ip=client_ip.get(),
         user_agent=user_agent.get(),
+        acted_by=(acting.get() or {}).get("by"),
     ))
+    if entity_type in live.WORK_ENTITIES:
+        live.changed(conn, entity_type)          # open screens reload once this commits
     if entity_type == "risk":
         # Same transaction: followers, assignees and @mentions hear about it.
         from app.services import inbox
@@ -69,6 +73,7 @@ def history(conn: Connection, entity_type: str, entity_id: Any, limit: int = 500
             "id": r["id"],
             "at": r["occurred_at"].isoformat() + "Z",
             "actor": r["actor"],
+            "acted_by": r.get("acted_by"),
             "action": r["action"],
             "changes": json.loads(r["changes"]) if r["changes"] else [],
             "reason": r["reason"],

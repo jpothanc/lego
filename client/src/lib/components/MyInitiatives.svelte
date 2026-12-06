@@ -45,9 +45,9 @@
 </div>
 <div class="card">
   <DataGrid {rows} columns={cols} rowKey={(r) => r.id} onrowopen={(r) => (r.todo ? onprioritise(r.id) : onshow(r.id, 'open'))} storageKey={team ? 'work-inis-team' : 'work-inis'} exportName="lego-initiatives" height="max(240px, calc(100vh - 400px))">
-    {#snippet empty()}{#if team}<strong>No open initiatives</strong>Initiatives of your streams show here.{:else}<strong>No initiatives assigned to you</strong>When a risk lead assigns you an initiative, it shows here. Switch to Team to see everyone's.{/if}{/snippet}
+    {#snippet empty()}{#if team}<strong>No open initiatives</strong>Initiatives of your streams show here.{:else}<strong>No initiatives assigned to you</strong>When a risk lead assigns you an initiative, it shows here. Switch to All to see everyone's.{/if}{/snippet}
     {#snippet cell(r: IniRow, c: GridColumn<IniRow>)}
-      {#if c.key === 'name'}<button class="nm" onclick={() => (r.todo ? onprioritise(r.id) : onshow(r.id, 'open'))} title={r.todo ? `Prioritise ${r.name}` : `What is prioritised in ${r.name}`}><u style="background:{r.color}"></u><span>{r.name}</span>{#if r.mine && team}<small>yours</small>{/if}</button>
+      {#if c.key === 'name'}<button class="nm" onclick={() => (r.todo ? onprioritise(r.id) : onshow(r.id, 'open'))} title={r.todo ? `Prioritise ${r.name}` : `What is prioritised in ${r.name}`}><u style="background:{r.color}"></u><span>{r.name}</span>{#if r.mine && team}<small>Mine</small>{/if}</button>
       {:else if c.key === 'todo'}{#if r.todo}<button class="go" onclick={() => onprioritise(r.id)}>{#if r.todo_late}<em title="{r.todo_late} past their own date">{r.todo_late}</em>{/if}{r.todo}<Icon name="flag" size={12} /></button>{:else}<span class="ok"><Icon name="check" size={13} /></span>{/if}
       {:else if c.key in SHOWS}{@const v = (r as any)[c.key] as number}{#if v}<button class="n" class:late={c.key === 'overdue'} class:amber={c.key === 'blocked' || c.key === 'to_sign'} onclick={() => onshow(r.id, SHOWS[c.key])}>{v}</button>{:else}<span class="zero">·</span>{/if}
       {:else if c.key === 'next_due' || c.key === 'target_date'}{(r as any)[c.key] ? fmtDate((r as any)[c.key]) : ''}

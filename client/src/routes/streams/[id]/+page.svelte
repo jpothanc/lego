@@ -6,6 +6,7 @@
   import { api, ApiError } from '$lib/api';
   import Badge from '$lib/components/Badge.svelte';
   import Icon from '$lib/components/Icon.svelte';
+  import { glide } from '$lib/glide';
   import Kpi from '$lib/components/Kpi.svelte';
   import RiskMatrix from '$lib/components/RiskMatrix.svelte';
   import ScoreChip from '$lib/components/ScoreChip.svelte';
@@ -16,13 +17,14 @@
   import type { Page, Risk, Summary, Team, TeamMember } from '$lib/types';
   import { giveAccess } from '$lib/access.svelte';
   import StreamMembers from '$lib/components/StreamMembers.svelte';
+  import StreamCrews from '$lib/components/StreamCrews.svelte';
   import { names, ROLE_LABEL, withRole } from '$lib/streams';
 
   type Load = TeamMember & { team_open: number; team_overdue: number; team_high: number; all_open: number };
   interface Workload {
     team: Omit<Team, 'members'> & { members: Load[] }; outside_owners: { user_id: string; team_open: number }[]; unassigned: number;
-    is_member: boolean; my_role: string | null; can_manage: boolean; can_set_risk_lead: boolean; can_set_stream_lead: boolean;
-    applications: { id: number; swci: string; name: string }[];
+    is_member: boolean; my_role: string | null; can_manage: boolean; can_set_risk_lead: boolean; can_set_stream_lead: boolean; can_set_stream_admin?: boolean;
+    applications: { id: number; swci: string; name: string; crew_id: number | null }[];
   }
 
   const id = $derived(Number(page.params.id));
@@ -65,7 +67,7 @@
   }
 </script>
 
-<div class="page">
+<div class="page dense">
   <a class="small back" href="/streams"><Icon name="arrowLeft" size={13} />Streams</a>
 
   {#if error}
@@ -83,7 +85,7 @@
           <div class="leads small">
             <span>Stream lead <b>{names(withRole(t.members as TeamMember[], 'stream_lead')) || '—'}</b></span>
             <span>Risk lead <b>{names(withRole(t.members as TeamMember[], 'risk_lead')) || '—'}</b></span>
-            {#if wl?.my_role}<span class="chip accent">You: {ROLE_LABEL[wl.my_role]}</span>{/if}
+            {#if wl?.my_role}<span class="chip accent">You: {ROLE_LABEL[wl.my_role] ?? wl.my_role}</span>{/if}
           </div>
         </div>
       </div>
@@ -119,7 +121,7 @@
               {#each t.members as m (m.user_id)}
                 <tr>
                   <td><a href={ex(`open=true&remediation_owner=${encodeURIComponent(m.user_id)}`)}>{m.display_name}</a>
-                    {#if m.role !== 'member'}<span class="chip">{ROLE_LABEL[m.role]}</span>{/if}</td>
+                    {#if m.role !== 'member'}<span class="chip">{ROLE_LABEL[m.admin ? 'stream_admin' : m.role]}</span>{/if}</td>
                   <td class="barcell"><div class="bar"><i style="width:{(m.team_open / maxLoad) * 100}%"></i>
                     <i class="o" style="width:{(m.team_overdue / maxLoad) * 100}%"></i></div></td>
                   <td class="r num">{m.team_open}</td>
@@ -143,7 +145,7 @@
       <section class="card">
         <div class="card-head">
           <h3>Risk matrix</h3>
-          <div class="seg">
+          <div class="seg small" use:glide role="group" aria-label="Score">
             <button class:on={matrixKind === 'inherent'} onclick={() => (matrixKind = 'inherent')}>Inherent</button>
             <button class:on={matrixKind === 'residual'} onclick={() => (matrixKind = 'residual')}>Residual</button>
           </div>
@@ -187,9 +189,11 @@
         <div class="card-head"><h3>People</h3>{#if wl?.can_manage}<button class="btn sm" onclick={() => giveAccess({ kind: 'stream', places: [{ id, name: t.name, color: t.color }], ondone: load, roles: ['risk_team', 'member', ...(wl?.can_set_risk_lead ? ['risk_lead'] : []), ...(wl?.can_set_stream_lead ? ['stream_lead'] : [])] })}><Icon name="user" size={13} />Give access</button>{/if}</div>
         <div class="card-body">
           <StreamMembers streamId={id} streamName={t.name} members={t.members as TeamMember[]} canManage={wl?.can_manage}
-            canSetRiskLead={wl?.can_set_risk_lead} canSetStreamLead={wl?.can_set_stream_lead} onchange={load} />
+            canSetRiskLead={wl?.can_set_risk_lead} canSetStreamLead={wl?.can_set_stream_lead} canSetStreamAdmin={wl?.can_set_stream_admin} onchange={load} />
         </div>
       </section>
+
+      <StreamCrews streamId={id} streamName={t.name} apps={wl?.applications ?? []} canManage={wl?.can_manage} onchange={load} />
 
       <section class="card">
         <div class="card-head"><h3>{risksOn() ? 'Applications' : 'SWCIs'}</h3>{#if risksOn()}<a class="small" href={`/applications?stream=${id}`}>All →</a>{/if}</div>
@@ -240,13 +244,9 @@
   .bar i.o { background: var(--error); }
   .late { color: var(--error); }
   .mx { min-height: 260px; }
-  .seg { display: inline-flex; border: 1px solid var(--border-2); border-radius: var(--radius-sm); overflow: hidden; }
-  .seg button { border: 0; background: none; padding: 2px 9px; font: inherit; font-size: var(--text-sm); color: var(--text-2); cursor: pointer; }
-  .seg button + button { border-left: 1px solid var(--border-2); }
-  .seg button.on { background: var(--row-selected); color: var(--text-1); font-weight: 600; }
   .qrow { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-top: 1px solid var(--border-1); color: var(--text-1); text-decoration: none; }
   a.qrow:hover { background: var(--row-selected); text-decoration: none; }
-  .key { flex: none; width: 84px; font-size: var(--text-sm); color: var(--text-2); }
+  .key { flex: none; width: 84px; font-size: var(--text-sm); color: var(--accent); font-weight: 600; }   /* SWCI and risk IDs are red everywhere */
   .main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
   .tt { color: var(--text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-md); }
   .pick { width: 180px; flex: none; }

@@ -8,7 +8,7 @@ export interface Template { id: number; name: string; description: string | null
 export interface Item {
   id: number; status: string; stage: string; work_id: number | null; work_open: boolean; owner: string | null; due_date: string | null; is_overdue: boolean;
   external_status?: string | null; external_checked_at?: string | null; external_checked_by?: string | null; external_note?: string | null;
-  application: { id: number; swci: string; name: string } | null; stream_id: number | null;
+  application: { id: number; swci: string; name: string; crew?: string | null } | null; stream_id: number | null;
   risk: { id: number; risk_key: string } | null; attributes: Record<string, any>; version: number; updated_at: string; updated_by: string;
 }
 export interface Items {

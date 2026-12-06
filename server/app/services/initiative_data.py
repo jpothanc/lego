@@ -6,6 +6,7 @@
   application, linked risk) plus ``attributes`` validated by the schema.
 - Visibility: a row belongs to its application's stream (falling back to its
   own stream_id). People see their streams' rows plus rows they own; admins all.
+  The Crew access level sees only rows on the SWCIs of the crews they belong to.
 - Who: admins, stream leads and risk leads define schemas and templates;
   anyone with risk.update works on rows they can see.
 """
@@ -65,6 +66,20 @@ def can_define(conn, p: Principal, iid: int | None = None) -> bool:
         return bool(led)
     own = conn.execute(select(initiative.c.stream_id).where(initiative.c.id == iid)).scalar()
     return own in led if own is not None else not streams.outside(conn, iid, led)
+
+
+def can_edit(conn, p: Principal, iid: int) -> bool:
+    """Change an initiative's details (name, note, date, assignees, complete or reopen): those who define it, and the
+    risk team of its stream. A shared one only while it holds no rows of a stream they aren't risk team in."""
+    if can_define(conn, p, iid):
+        return True
+    if not p.is_risk_member or p.restricted:
+        return False
+    mine = streams.ids(conn, p)
+    if not mine:
+        return False
+    own = conn.execute(select(initiative.c.stream_id).where(initiative.c.id == iid)).scalar()
+    return own in mine if own is not None else not streams.outside(conn, iid, mine)
 
 
 def _need_define(conn, p: Principal, iid: int | None = None) -> None:
@@ -542,6 +557,10 @@ class InitiativeData:
     def _scope(self, p: Principal):
         if streams.everything(p):
             return None
+        if p.is_crew:
+            # Rows on the SWCIs of their crews only.
+            c = application.c.crew_id.in_(streams.my_crews(p))
+            return and_(c, application.c.stream_id == p.stream) if p.stream is not None else c
         own = self._eff_stream().in_(_my_streams(p))
         if p.stream is not None:
             return own
@@ -552,7 +571,7 @@ class InitiativeData:
                    and_(self._eff_stream().is_(None), initiative_item.c.initiative_id.in_(owned)))
 
     def _select(self, p: Principal, iid: int, *conds):
-        q = select(initiative_item, application.c.swci, application.c.name.label("app_name"),
+        q = select(initiative_item, application.c.swci, application.c.name.label("app_name"), application.c.crew.label("app_crew"),
                    self._eff_stream().label("eff_stream")).select_from(self._from()).where(
             initiative_item.c.initiative_id == iid, *conds)
         sc = self._scope(p)
@@ -581,7 +600,7 @@ class InitiativeData:
                  "external_status": r.get("external_status"), "external_checked_at": (
                      r["external_checked_at"].isoformat() + "Z" if r.get("external_checked_at") else None),
                  "external_checked_by": r.get("external_checked_by"), "external_note": r.get("external_note"),
-                 "application": {"id": r["application_id"], "swci": r["swci"], "name": r["app_name"]} if r["swci"] else None,
+                 "application": {"id": r["application_id"], "swci": r["swci"], "name": r["app_name"], "crew": r["app_crew"]} if r["swci"] else None,
                  "stream_id": r["eff_stream"], "risk": ({"id": r["risk_id"], "risk_key": keys[r["risk_id"]]}
                                                         if r["risk_id"] in keys else None),
                  "attributes": json.loads(r["attributes"] or "{}"), "version": r["version"],

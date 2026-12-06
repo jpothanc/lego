@@ -12,7 +12,8 @@
   import { personName, session } from '$lib/session.svelte';
   import type { AppRow } from '$lib/work';
 
-  // mine: only the initiatives assigned to the caller. owners: whose each initiative is, shown in the team view.
+  // mine: only the initiatives assigned to the caller. Otherwise all of them, the caller's first and marked, then the
+  // team's with whose they are, so anyone can stand in. owners: whose each initiative is.
   let { apps, onchanged, mine = false, pick = null, owners = {} }:
     { apps: AppRow[]; onchanged: () => void; mine?: boolean; pick?: number | null; owners?: Record<number, string[]> } = $props();
   let d = $state.raw<Rows | null>(lastRows('todo'));
@@ -39,16 +40,18 @@
   // 1. Initiatives, in their own order (priority). The chosen one stays in view when nothing is left.
   const rank = $derived(new Map((session.meta?.initiatives ?? []).map((x, i) => [x.id, i])));
   const inis = $derived.by(() => {
-    const m = new Map<number, { id: number; name: string; color: string; n: number; late: number }>();
+    const m = new Map<number, { id: number; name: string; color: string; n: number; late: number; own: boolean }>();
     for (const r of mineToGive) {
-      const x = m.get(r.initiative.id) ?? { ...r.initiative, n: 0, late: 0 };
+      const x = m.get(r.initiative.id) ?? { ...r.initiative, n: 0, late: 0, own: !!r.mine };
       if (r.stage === 'unprioritised') { x.n++; if (r.overdue) x.late++; }
       m.set(x.id, x);
     }
     const ws = words(findI);
     return [...m.values()].filter((x) => (x.n || x.id === ini) && ws.every((w) => x.name.toLowerCase().includes(w)))
-      .sort((a, b) => (rank.get(a.id) ?? 999) - (rank.get(b.id) ?? 999) || a.name.localeCompare(b.name));
+      .sort((a, b) => Number(b.own) - Number(a.own) || (rank.get(a.id) ?? 999) - (rank.get(b.id) ?? 999) || a.name.localeCompare(b.name));
   });
+  // Headings only when there are both: yours, then the team's.
+  const split = $derived(!mine && inis.some((x) => x.own) && inis.some((x) => !x.own));
   const ofIni = $derived(todo.filter((r) => ini === null || r.initiative.id === ini));
   // 2. The SWCIs that have something to prioritise in it. The chosen one stays too.
   const apl = $derived.by(() => {
@@ -97,7 +100,7 @@
     <nav aria-label="Initiative"><h4><i>1</i>Initiative</h4>
       {#if inis.length > 8 || findI}<div class="find"><SearchBox size="sm" bind:value={findI} placeholder="Find an initiative…" ariaLabel="Find an initiative" /></div>{/if}
       <div class="ls"><button class:on={ini === null} aria-pressed={ini === null} onclick={() => pickIni(null)}><span>All initiatives</span><b>{todo.length}</b></button>
-        {#each inis as x (x.id)}<button class:on={ini === x.id} aria-pressed={ini === x.id} title="{x.name}: {x.n} to prioritise{x.late ? `, ${x.late} past their own date` : ''}{!mine && owners[x.id]?.length ? ` · ${ownerOf(x.id)}` : ''}" onclick={() => pickIni(x.id)}><u style="background:{x.color}"></u><span>{x.name}{#if !mine && owners[x.id]?.length}<small class="ow">{ownerOf(x.id)}</small>{/if}</span>{#if x.late}<em>{x.late}</em>{/if}{#if x.n}<b>{x.n}</b>{:else}<Icon name="check" size={13} />{/if}</button>
+        {#each inis as x, i (x.id)}{#if split && (i === 0 || inis[i - 1].own !== x.own)}<div class="grp">{x.own ? 'Yours' : 'Team'}</div>{/if}<button class:on={ini === x.id} class:own={!mine && x.own} aria-pressed={ini === x.id} title="{x.name}: {x.n} to prioritise{x.late ? `, ${x.late} past their own date` : ''}{!mine && owners[x.id]?.length ? ` · ${ownerOf(x.id)}` : ''}" onclick={() => pickIni(x.id)}><u style="background:{x.color}"></u><span>{x.name}{#if !mine && !x.own && owners[x.id]?.length}<small class="ow">{ownerOf(x.id)}</small>{/if}</span>{#if !mine && x.own}<small class="me">Mine</small>{/if}{#if x.late}<em>{x.late}</em>{/if}{#if x.n}<b>{x.n}</b>{:else}<Icon name="check" size={13} />{/if}</button>
         {:else}<p>{findI ? 'No initiative matches.' : mine ? 'Nothing to prioritise in your initiatives.' : 'Nothing to prioritise.'}</p>{/each}</div></nav>
     <nav aria-label="SWCI"><h4><i>2</i>SWCI<small>{apl.length}</small></h4>
       {#if apl.length > 8 || findA}<div class="find"><SearchBox size="sm" bind:value={findA} placeholder="Find a SWCI or lead…" ariaLabel="Find a SWCI" /></div>{/if}
@@ -125,7 +128,8 @@
 {#if more && d}<PrioritiseDialog items={more} leads={d.leads} groups={apps.filter((a) => a.has_group).map((a) => a.id)} onclose={() => (more = null)} ondone={done} />{/if}
 
 <style>
-  .steps { display: grid; grid-template-columns: 232px 244px minmax(0, 1fr); padding: 0; overflow: hidden; } nav { display: flex; flex-direction: column; min-width: 0; border-right: 1px solid var(--line-soft); max-height: calc(100vh - 232px); } section { min-width: 0; } h4 { display: flex; align-items: center; gap: 8px; min-height: 30px; margin: 0; padding: 10px 14px 6px; font-size: 13.5px; } h4 i { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--mark); color: var(--mark-fg); font-size: 11px; font-style: normal; font-weight: 700; line-height: 1; } h4 small { color: var(--text-4); font-weight: 500; } h4 .ti { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } h4 a { margin-left: auto; white-space: nowrap; } s { flex: none; text-decoration: none; font-family: var(--font-mono); font-size: 11.5px; font-weight: 600; color: var(--accent); }
+  .steps { display: grid; grid-template-columns: 232px 244px minmax(0, 1fr); padding: 0; overflow: hidden; } nav { display: flex; flex-direction: column; min-width: 0; border-right: 1px solid var(--line-soft); max-height: calc(100vh - 232px); } section { min-width: 0; } h4 { display: flex; align-items: center; gap: 8px; min-height: 30px; margin: 0; padding: 10px 14px 6px; font-size: 13.5px; } h4 i { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--mark); color: var(--mark-fg); font-size: 11px; font-style: normal; font-weight: 700; line-height: 1; } h4 small { color: var(--text-4); font-weight: 500; } h4 .ti { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } h4 a { margin-left: auto; white-space: nowrap; } s { flex: none; text-decoration: none; font-family: var(--font-mono); font-size: var(--text-id); font-weight: 600; color: var(--accent); }
+  .grp { padding: 8px 10px 3px; color: var(--text-4); font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; } .ls button.own:not(.on) { font-weight: 600; } .me { flex: none; padding: 1px 7px; border-radius: 999px; background: var(--sel); color: var(--sel-fg); font-size: 10.5px; font-weight: 650; } .ls .on .me { background: color-mix(in srgb, currentColor 16%, transparent); color: inherit; }
   .ow { margin-left: 6px; color: var(--text-4); font-size: 11.5px; } .ls .on .ow { color: inherit; opacity: .75; }
   .find { display: flex; padding: 0 10px 6px; } .find > :global(*) { flex: 1; min-width: 0; } .ls { flex: 1; min-height: 0; overflow-y: auto; padding: 0 6px 8px; } .ls button { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 8px 0 10px; border: 0; border-radius: 10px; background: none; color: var(--text-1); font: inherit; text-align: left; cursor: pointer; } .ls button:hover { background: var(--wash-2); } .ls button.on { background: var(--sel); color: var(--sel-fg); } .ls span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } u { flex: none; width: 9px; height: 9px; border-radius: 3px; } .ls b { flex: none; color: var(--text-3); font-weight: 640; font-variant-numeric: tabular-nums; } .ls .on b { color: inherit; } em { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: color-mix(in srgb, var(--error) 13%, transparent); color: var(--error); font-size: 11px; font-style: normal; font-weight: 700; line-height: 1; } .ls :global(svg) { flex: none; color: var(--success); }
   .bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; padding: 2px 14px 4px; } .all { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 13px; border: 0; border-radius: 999px; background: var(--mark); color: var(--mark-fg); font: inherit; font-size: 12.5px; font-weight: 640; cursor: pointer; } .late { color: var(--error); font-weight: 600; } p { padding: 8px 12px; margin: 0; color: var(--text-4); }

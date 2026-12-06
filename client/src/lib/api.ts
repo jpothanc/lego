@@ -41,6 +41,9 @@ function keep(key: string, tag: string, data: unknown) {
   if (kept.size > KEEP) kept.delete(kept.keys().next().value!);
 }
 
+/** Someone else signed in, or signed out: nothing kept from before. */
+export function forgetKept(): void { kept.clear(); }
+
 async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Timed<T>> {
   let res: Response;
   const key = method === 'GET' ? keyOf(path) : '', old = key ? kept.get(key) : undefined;
@@ -66,6 +69,8 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
   try { json = text ? JSON.parse(text) : null; } catch { /* non-JSON */ }
   if (!res.ok) {
     const err = json?.error;
+    // Password sign-in on and the session ended (or never started): the layout shows the sign-in.
+    if (res.status === 401 && err?.details?.reason === 'signin' && !path.startsWith('/api/v1/auth/')) window.dispatchEvent(new Event('lego:signin'));
     throw new ApiError(res.status, err?.code ?? 'http_' + res.status,
       err?.message ?? `Request failed (${res.status})`, err?.details ?? null, cid);
   }

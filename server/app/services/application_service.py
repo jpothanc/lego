@@ -14,13 +14,13 @@ from app.db.engine import Database
 from app.db.tables import application, risk, risk_application
 from app.domain.fields import validate_attributes
 from app.security.principal import Principal
-from app.services import audit, streams
+from app.services import audit, crews, streams
 from app.services.analytics import Analytics
 from app.services.meta_service import load_lookups
 from app.services.risk_query import RiskFilters, build_conditions, scope_condition, where_or_true
 
 CORE = ("swci", "name", "description", "owner", "engineering_team", "business_area", "region",
-        "criticality", "lifecycle", "stream_id", "crew")
+        "criticality", "lifecycle", "stream_id")      # crew / crew_id: services/crews.py
 SWCI_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,59}$")
 SORTS = {"swci": application.c.swci, "name": application.c.name, "owner": application.c.owner,
          "region": application.c.region, "business_area": application.c.business_area}
@@ -114,7 +114,7 @@ class ApplicationService:
     def get(self, p: Principal, app_id: int) -> dict:
         with self.db.read() as conn:
             r = conn.execute(select(application).where(application.c.id == app_id)).mappings().first()
-            if not r:
+            if not r or not streams.sees_app(conn, p, app_id):
                 raise NotFound("Application %s not found." % app_id)
             d = _row(r)
             d["can_edit"] = p.can("application.write")
@@ -202,6 +202,7 @@ class ApplicationService:
                 raise ValidationFailed("Please fix the highlighted fields.", errs)
             if conn.execute(select(application.c.id).where(application.c.swci == vals["swci"])).first():
                 raise Conflict("SWCI '%s' is already registered." % vals["swci"])
+            vals.update(crews.values(conn, vals.get("stream_id"), payload))
             now = utcnow()
             vals.update(attributes=json.dumps(attrs), created_at=now, created_by=p.user_id,
                         updated_at=now, updated_by=p.user_id, version=1)
@@ -209,7 +210,7 @@ class ApplicationService:
             aid = conn.execute(insert(application).values(**vals)).inserted_primary_key[0]
             audit.write(conn, actor=p.user_id, entity_type="application", entity_id=aid, action="created",
                         changes=[{"field": k, "old": None, "new": v} for k, v in vals.items()
-                                 if k in CORE and v is not None])
+                                 if (k in CORE or k == "crew") and v is not None])
         return self.get(p, aid)
 
     def update(self, p: Principal, app_id: int, payload: dict) -> dict:
@@ -232,7 +233,8 @@ class ApplicationService:
                     errs += exc.details
             if errs:
                 raise ValidationFailed("Please fix the highlighted fields.", errs)
-            changes = audit.diff(dict(cur), vals, vals.keys())
+            vals.update(crews.values(conn, vals["stream_id"] if "stream_id" in vals else cur["stream_id"], payload, dict(cur)))
+            changes = audit.diff(dict(cur), vals, [k for k in vals if k != "crew_id"])
             for k in sorted(set(cur_attrs) | set(new_attrs)):
                 if cur_attrs.get(k) != new_attrs.get(k):
                     changes.append({"field": "attributes." + k, "old": cur_attrs.get(k), "new": new_attrs.get(k)})
@@ -276,6 +278,7 @@ class ApplicationService:
                         stream_id=stream_id, updated_at=now, updated_by=p.user_id, version=application.c.version + 1))
                     audit.write(conn, actor=p.user_id, entity_type="application", entity_id=aid, action="updated",
                                 changes=[{"field": "stream_id", "old": old, "new": stream_id}], reason="Assigned to stream")
+                crews.follow_stream(conn, p.user_id, chunk, stream_id)
                 if move_risks != "none" and stream_id is not None:
                     q = select(risk.c.id, risk.c.assigned_team_id).select_from(
                         risk.join(risk_application, and_(risk_application.c.risk_id == risk.c.id,

@@ -167,7 +167,8 @@ application = Table(
     Column("region", Unicode(60)),
     Column("criticality", String(20)),
     Column("lifecycle", String(30), nullable=False, server_default="active"),
-    Column("crew", Unicode(120)),                     # ownership grouping (value list "crew")
+    Column("crew_id", Integer),                       # the crew it belongs to (crew.id), always one of its stream's
+    Column("crew", Unicode(120)),                     # that crew's name, kept by services/crews.py only, for lists
     Column("email_group_id", Integer),                # who prioritised work is emailed to
     Column("stream_id", Integer),                     # owning stream (team.id); new risks inherit it
     Column("attributes", UnicodeText, nullable=False, server_default="{}"),
@@ -175,6 +176,7 @@ application = Table(
 )
 Index("ix_application_owner", application.c.owner)
 Index("ix_application_stream", application.c.stream_id)
+Index("ix_application_crew", application.c.crew_id)
 
 # Explicit grants for users who are not the recorded owner.
 application_access = Table(
@@ -369,6 +371,13 @@ work_priority = Table(
     Column("status_at", DateTime),
     Column("signed_by", Unicode(128)),
     Column("signed_at", DateTime),
+    # What the SWCI lead reported (completed | affirmed | closed) while an initiative row waits in Verify, and kept once done.
+    Column("reported_status", String(20)),
+    # What the SWCI leads were last emailed about this item ("Notify SWCI leads"): the next email says only what changed.
+    Column("notified_at", DateTime),
+    Column("notified_due", Date),
+    Column("notified_assignee", Unicode(128)),
+    Column("notified_note", Unicode(1000)),
     Column("original_due", Date),                               # first date agreed
     Column("agreed_due", Date),                                 # date the score uses: moves only while it hasn't passed
     Column("version", Integer, nullable=False, server_default="1"),
@@ -483,6 +492,7 @@ audit_event = Table(
     Column("correlation_id", String(64)),
     Column("client_ip", String(64)),
     Column("user_agent", Unicode(300)),
+    Column("acted_by", Unicode(128)),   # an Admin who made this change as ``actor`` (View as with "Make changes" on)
 )
 Index("ix_audit_event_entity", audit_event.c.entity_type, audit_event.c.entity_id, audit_event.c.occurred_at)
 Index("ix_audit_event_occurred_at", audit_event.c.occurred_at)
@@ -576,10 +586,33 @@ app_user = Table(
     Column("display_name", Unicode(200), nullable=False),
     Column("email", Unicode(256)),
     Column("role", String(20), nullable=False),                     # admin | user
+    Column("extra_roles", String(60)),                              # more levels on top: "admin,risk_member" (security/roles.py)
     Column("active", Boolean, nullable=False, server_default="1"),
     Column("last_seen_at", DateTime),
     *_audit_cols(),
+    # Password sign-in (Administration > Settings): the short Windows-style login, and a salted one-way hash.
+    Column("login_name", String(20)),                               # lower-case; unique when set
+    Column("password_hash", String(255)),                           # None: set on next sign-in
+    Column("password_set_at", DateTime),
+    Column("failed_logins", Integer, nullable=False, server_default="0"),
+    Column("locked_until", DateTime),
 )
+Index("ux_app_user_login", app_user.c.login_name, unique=True, mssql_where=app_user.c.login_name.isnot(None),
+      sqlite_where=app_user.c.login_name.isnot(None))
+
+# Signed-in browsers. Only a hash of the cookie is kept: a copy of this table signs nobody in.
+user_session = Table(
+    "user_session", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("token_hash", String(64), nullable=False, unique=True),
+    Column("user_id", Unicode(128), nullable=False),                # lower-case
+    Column("created_at", DateTime, nullable=False),
+    Column("expires_at", DateTime, nullable=False),
+    Column("last_seen_at", DateTime, nullable=False),
+    Column("ip", String(64)),
+    Column("user_agent", Unicode(300)),
+)
+Index("ix_user_session_user", user_session.c.user_id)
 
 role_permission = Table(
     "role_permission", metadata,
@@ -712,6 +745,14 @@ report_schedule = Table(
     Column("weekday", Integer),
     Column("hour_local", Integer, nullable=False, server_default="8"),
     Column("email_groups", UnicodeText, nullable=False, server_default="[]"),  # JSON group_key list
+    Column("crews", UnicodeText, nullable=False, server_default="[]"),          # JSON crew names to limit to ("-" = no crew); [] = all
+    # JSON audiences: crew_leads | risk_leads | stream_leads | risk_team | swci_leads, each person only their own rows
+    Column("audiences", UnicodeText, nullable=False, server_default="[]"),
+    Column("streams", UnicodeText, nullable=False, server_default="[]"),        # JSON stream ids to limit to; [] = all
+    # Several times: days = weekdays 0=Mon..6 (weekly) or days of the month (monthly), hours = 0-23; weekday/hour_local hold the first.
+    Column("days", UnicodeText, nullable=False, server_default="[]"),
+    Column("hours", UnicodeText, nullable=False, server_default="[]"),
+    Column("skip_empty", Boolean, nullable=False, server_default="1"),        # nothing to report: send nothing
     Column("enabled", Boolean, nullable=False, server_default="1"),
     Column("last_run_at", DateTime),
     Column("last_status", String(40)),
@@ -775,10 +816,36 @@ team_member = Table(
     Column("team_id", Integer, ForeignKey("team.id"), primary_key=True),
     Column("user_id", Unicode(128), primary_key=True),
     Column("role", String(20), nullable=False, server_default="member"),   # member | risk_lead | stream_lead
+    # Stream admin: a stream lead who also runs Users & access for this stream's people (services/user_service.py).
+    Column("stream_admin", Boolean, nullable=False, server_default="0"),
     Column("added_at", DateTime, nullable=False),
     Column("added_by", Unicode(128), nullable=False),
 )
 Index("ix_team_member_user", team_member.c.user_id)
+
+# Crews: groups of SWCIs inside one stream. Their people follow how those SWCIs' work is going (read-only).
+crew = Table(
+    "crew", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("stream_id", Integer, ForeignKey("team.id"), nullable=False),
+    Column("name", Unicode(120), nullable=False),
+    Column("description", Unicode(500)),
+    Column("email", Unicode(256)),                 # shared mailbox
+    Column("color", String(20)),
+    Column("active", Boolean, nullable=False, server_default="1"),
+    *_audit_cols(),
+    UniqueConstraint("stream_id", "name", name="uq_crew_stream_name"),
+)
+
+crew_member = Table(
+    "crew_member", metadata,
+    Column("crew_id", Integer, ForeignKey("crew.id"), primary_key=True),
+    Column("user_id", Unicode(128), primary_key=True),                     # stored lower-case
+    Column("role", String(20), nullable=False, server_default="member"),   # crew_lead | member
+    Column("added_at", DateTime, nullable=False),
+    Column("added_by", Unicode(128), nullable=False),
+)
+Index("ix_crew_member_user", crew_member.c.user_id)
 
 
 # ── Approvals (four-eyes on lifecycle steps, e.g. risk acceptance) ─────────
@@ -826,3 +893,19 @@ inbox_item = Table(
     Column("read_at", DateTime),
 )
 Index("ix_inbox_item_user", inbox_item.c.user_id, inbox_item.c.read_at, inbox_item.c.created_at)
+
+# ── Usage (Administration > Usage): where people go in Lego and for how long ──
+# One row per screen opened, per active minute ("beat": the tab was visible and in use), per feature used
+# (a dialog, a right-click action, a grid copy or export) and per password sign-in. Kept USAGE_DAYS (services/usage.py).
+usage_event = Table(
+    "usage_event", metadata,
+    Column("id", BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True),
+    Column("at", DateTime, nullable=False),
+    Column("user_id", Unicode(128), nullable=False),     # lower-case
+    Column("visit", String(40)),                          # one browser tab's stay, from the client
+    Column("kind", String(12), nullable=False),           # view | beat | feature | signin
+    Column("screen", Unicode(120)),                       # the route, e.g. /initiatives/[id]?tab=progress
+    Column("name", Unicode(160)),                         # the feature, e.g. "Menu · Pull back…"
+)
+Index("ix_usage_event_at", usage_event.c.at)
+Index("ix_usage_event_user", usage_event.c.user_id, usage_event.c.at)

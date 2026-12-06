@@ -18,7 +18,7 @@ from app.services import audit
 from app.services.notify_channels import EmailChannelSettings
 
 # kind -> the switch in Administration > Email that governs it
-SWITCH = {"initiative": "mail_initiative", "work": "mail_work", "moved": "mail_work", "reminder": "mail_reminders"}
+SWITCH = {"initiative": "mail_initiative", "work": "mail_work", "moved": "mail_work", "chase": "mail_work", "alert": "mail_work", "reminder": "mail_reminders"}
 DEFAULTS = {"mail_initiative": True, "mail_work": True, "mail_reminders": True, "remind_before": 5, "remind_every": 1, "remind_late_every": 1}
 OFF = "Email is turned off in Administration → Email."
 

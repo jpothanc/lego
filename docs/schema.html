@@ -12,16 +12,16 @@ td:first-child { min-width: 20px; } code { font: 12.5px Consolas, monospace; col
 <nav><a href="#in-short">In short</a><a href="#tables-by-group">Tables by group</a><a href="#all-tables">All tables</a><a href="#configuration">Configuration</a><input type="search" placeholder="Find a table or setting" aria-label="Find"></nav>
 <main>
 <h1 id="lego-schema-and-configuration">Lego: schema and configuration</h1>
-<p>Version 0030. Made from the table definitions by <code>manage.py schema-doc</code>, so don't edit it by hand.</p>
+<p>Version 0041. Made from the table definitions by <code>manage.py schema-doc</code>, so don't edit it by hand.</p>
 <h2 id="in-short">In short</h2>
-<div class="t"><table><thead><tr><th>What</th><th>How many</th></tr></thead><tbody><tr><td>Tables</td><td>50: 49 of Lego's own, and one for the version</td></tr>
-<tr><td>Links between tables the database enforces (foreign keys)</td><td>23</td></tr>
+<div class="t"><table><thead><tr><th>What</th><th>How many</th></tr></thead><tbody><tr><td>Tables</td><td>54: 53 of Lego's own, and one for the version</td></tr>
+<tr><td>Links between tables the database enforces (foreign keys)</td><td>25</td></tr>
 <tr><td>Triggers</td><td>1: audit rows can't be changed or deleted</td></tr>
 <tr><td>Views and stored procedures</td><td>None</td></tr>
-<tr><td>Settings in the database</td><td>15, besides the lists and Email</td></tr>
+<tr><td>Settings in the database</td><td>19, besides the lists and Email</td></tr>
 <tr><td>Settings in the file</td><td>4: the database connection</td></tr></tbody></table></div>
 <h2 id="tables-by-group">Tables by group</h2>
-<div class="t"><table><thead><tr><th>Group</th><th>What it is for</th><th>Tables</th></tr></thead><tbody><tr><td>Streams and people</td><td>Who uses Lego, and which stream they belong to. A stream is a wall: people see only their own.</td><td>4</td></tr>
+<div class="t"><table><thead><tr><th>Group</th><th>What it is for</th><th>Tables</th></tr></thead><tbody><tr><td>Streams and people</td><td>Who uses Lego, and which stream they belong to. A stream is a wall: people see only their own.</td><td>8</td></tr>
 <tr><td>SWCIs</td><td>The software components and the people responsible for them.</td><td>3</td></tr>
 <tr><td>Initiatives</td><td>Programmes such as Password Rotation. Each has its own columns, so a new one needs no change to the database.</td><td>5</td></tr>
 <tr><td>Work</td><td>What a risk lead asked a SWCI to do, and everything that happened to it.</td><td>3</td></tr>
@@ -34,65 +34,69 @@ td:first-child { min-width: 20px; } code { font: 12.5px Consolas, monospace; col
 <h2 id="all-tables">All tables</h2>
 <p>Carried in: the folder that takes it to a new environment.</p>
 <h3 id="streams-and-people">Streams and people</h3>
-<div class="t"><table><thead><tr><th>#</th><th>Table</th><th>What it does</th><th>Where it is used</th><th>Carried in</th></tr></thead><tbody><tr><td>1</td><td><code>app_user</code></td><td>Everyone who may use Lego, with their role. Signing in comes from the company; what they may do comes from here.</td><td>Administration &gt; Users &amp; access</td><td>data/sample</td></tr>
-<tr><td>2</td><td><code>role_permission</code></td><td>What the User role may do. The other roles are fixed in code.</td><td>Administration &gt; Users &amp; access</td><td>data/config</td></tr>
-<tr><td>3</td><td><code>team</code></td><td>The streams.</td><td>Administration &gt; Streams</td><td>data/sample</td></tr>
-<tr><td>4</td><td><code>team_member</code></td><td>Who belongs to a stream, and their role in it.</td><td>Administration &gt; Streams</td><td>data/sample</td></tr></tbody></table></div>
+<div class="t"><table><thead><tr><th>#</th><th>Table</th><th>What it does</th><th>Where it is used</th><th>Carried in</th></tr></thead><tbody><tr><td>1</td><td><code>app_user</code></td><td>Everyone who may use Lego, with their role and short login name. With password sign-in on, also a salted one-way hash of their password (never the password).</td><td>Administration &gt; Users &amp; access</td><td>data/sample</td></tr>
+<tr><td>2</td><td><code>user_session</code></td><td>Browsers signed in with a password. Only a hash of the cookie is kept, so a copy of this table signs nobody in.</td><td>Sign-in</td><td>Not carried</td></tr>
+<tr><td>3</td><td><code>usage_event</code></td><td>Where people go in Lego and for how long: screens opened, active minutes, features used, sign-ins. Kept 400 days.</td><td>Administration &gt; Usage</td><td>Not carried</td></tr>
+<tr><td>4</td><td><code>role_permission</code></td><td>What the User role may do. The other roles are fixed in code.</td><td>Administration &gt; Users &amp; access</td><td>data/config</td></tr>
+<tr><td>5</td><td><code>team</code></td><td>The streams.</td><td>Administration &gt; Streams</td><td>data/sample</td></tr>
+<tr><td>6</td><td><code>team_member</code></td><td>Who belongs to a stream, and their role in it.</td><td>Administration &gt; Streams</td><td>data/sample</td></tr>
+<tr><td>7</td><td><code>crew</code></td><td>Groups of SWCIs inside a stream. Each SWCI is in at most one crew of its own stream.</td><td>Streams &gt; a stream &gt; Crews</td><td>data/sample</td></tr>
+<tr><td>8</td><td><code>crew_member</code></td><td>Crew leads and members. People with the Crew access level work as risk team in their crews' streams.</td><td>Streams &gt; a stream &gt; Crews</td><td>data/sample</td></tr></tbody></table></div>
 <h3 id="swcis">SWCIs</h3>
-<div class="t"><table><thead><tr><th>#</th><th>Table</th><th>What it does</th><th>Where it is used</th><th>Carried in</th></tr></thead><tbody><tr><td>5</td><td><code>application</code></td><td>The SWCIs, each in one stream.</td><td>Administration &gt; SWCIs</td><td>data/sample</td></tr>
-<tr><td>6</td><td><code>swci_lead</code></td><td>The lead and the delegates of each SWCI.</td><td>Administration &gt; SWCIs, My work</td><td>data/sample</td></tr>
-<tr><td>7</td><td><code>application_access</code></td><td>Extra access to one SWCI's risks, for people who don't own it.</td><td>Risk register</td><td>data/sample</td></tr></tbody></table></div>
+<div class="t"><table><thead><tr><th>#</th><th>Table</th><th>What it does</th><th>Where it is used</th><th>Carried in</th></tr></thead><tbody><tr><td>9</td><td><code>application</code></td><td>The SWCIs, each in one stream.</td><td>Administration &gt; SWCIs</td><td>data/sample</td></tr>
+<tr><td>10</td><td><code>swci_lead</code></td><td>The lead and the delegates of each SWCI.</td><td>Administration &gt; SWCIs, My work</td><td>data/sample</td></tr>
+<tr><td>11</td><td><code>application_access</code></td><td>Extra access to one SWCI's risks, for people who don't own it.</td><td>Risk register</td><td>data/sample</td></tr></tbody></table></div>
 <h3 id="initiatives">Initiatives</h3>
-<div class="t"><table><thead><tr><th>#</th><th>Table</th><th>What it does</th><th>Where it is used</th><th>Carried in</th></tr></thead><tbody><tr><td>8</td><td><code>initiative</code></td><td>The initiatives.</td><td>Initiatives</td><td>data/sample</td></tr>
-<tr><td>9</td><td><code>initiative_owner</code></td><td>Risk team people who drive an initiative.</td><td>Initiatives</td><td>data/sample</td></tr>
-<tr><td>10</td><td><code>initiative_schema</code></td><td>The columns of one initiative: its own copy, so changing a template never touches live data.</td><td>Initiatives &gt; columns</td><td>data/sample</td></tr>
-<tr><td>11</td><td><code>schema_template</code></td><td>Saved sets of columns, to start a new initiative from.</td><td>Initiatives &gt; templates</td><td>data/config</td></tr>
-<tr><td>12</td><td><code>initiative_item</code></td><td>The rows of every initiative. Values of its own columns are in attributes.</td><td>Initiatives, Explorer</td><td>data/sample</td></tr></tbody></table></div>
+<div class="t"><table><thead><tr><th>#</th><th>Table</th><th>What it does</th><th>Where it is used</th><th>Carried in</th></tr></thead><tbody><tr><td>12</td><td><code>initiative</code></td><td>The initiatives.</td><td>Initiatives</td><td>data/sample</td></tr>
+<tr><td>13</td><td><code>initiative_owner</code></td><td>Risk team people who drive an initiative.</td><td>Initiatives</td><td>data/sample</td></tr>
+<tr><td>14</td><td><code>initiative_schema</code></td><td>The columns of one initiative: its own copy, so changing a template never touches live data.</td><td>Initiatives &gt; columns</td><td>data/sample</td></tr>
+<tr><td>15</td><td><code>schema_template</code></td><td>Saved sets of columns, to start a new initiative from.</td><td>Initiatives &gt; templates</td><td>data/config</td></tr>
+<tr><td>16</td><td><code>initiative_item</code></td><td>The rows of every initiative. Values of its own columns are in attributes.</td><td>Initiatives, Explorer</td><td>data/sample</td></tr></tbody></table></div>
 <h3 id="work">Work</h3>
-<div class="t"><table><thead><tr><th>#</th><th>Table</th><th>What it does</th><th>Where it is used</th><th>Carried in</th></tr></thead><tbody><tr><td>13</td><td><code>work_priority</code></td><td>One piece of prioritised work, with its date, SWCI lead and state.</td><td>Priorities, My work, Control Tower</td><td>data/sample</td></tr>
-<tr><td>14</td><td><code>work_update</code></td><td>The history of each piece of work: who did what, when, with which comment.</td><td>Work item</td><td>data/sample</td></tr>
-<tr><td>15</td><td><code>work_reminder</code></td><td>Reminders already sent, so nobody gets the same one twice.</td><td>Runs by itself</td><td>Not carried</td></tr></tbody></table></div>
+<div class="t"><table><thead><tr><th>#</th><th>Table</th><th>What it does</th><th>Where it is used</th><th>Carried in</th></tr></thead><tbody><tr><td>17</td><td><code>work_priority</code></td><td>One piece of prioritised work, with its date, SWCI lead and state.</td><td>Priorities, My work, Control Tower</td><td>data/sample</td></tr>
+<tr><td>18</td><td><code>work_update</code></td><td>The history of each piece of work: who did what, when, with which comment.</td><td>Work item</td><td>data/sample</td></tr>
+<tr><td>19</td><td><code>work_reminder</code></td><td>Reminders already sent, so nobody gets the same one twice.</td><td>Runs by itself</td><td>Not carried</td></tr></tbody></table></div>
 <h3 id="scores">Scores</h3>
-<div class="t"><table><thead><tr><th>#</th><th>Table</th><th>What it does</th><th>Where it is used</th><th>Carried in</th></tr></thead><tbody><tr><td>16</td><td><code>swci_score</code></td><td>The final score of a period, fixed 3 days after it ended. It never changes afterwards.</td><td>Scorecard, My work</td><td>data/sample</td></tr>
-<tr><td>17</td><td><code>swci_score_note</code></td><td>Comments on a score.</td><td>Scorecard</td><td>data/sample</td></tr></tbody></table></div>
+<div class="t"><table><thead><tr><th>#</th><th>Table</th><th>What it does</th><th>Where it is used</th><th>Carried in</th></tr></thead><tbody><tr><td>20</td><td><code>swci_score</code></td><td>The final score of a period, fixed 3 days after it ended. It never changes afterwards.</td><td>Scorecard, My work</td><td>data/sample</td></tr>
+<tr><td>21</td><td><code>swci_score_note</code></td><td>Comments on a score.</td><td>Scorecard</td><td>data/sample</td></tr></tbody></table></div>
 <h3 id="email-and-notifications">Email and notifications</h3>
-<div class="t"><table><thead><tr><th>#</th><th>Table</th><th>What it does</th><th>Where it is used</th><th>Carried in</th></tr></thead><tbody><tr><td>18</td><td><code>notification_setting</code></td><td>Email, reminders and Teams. One row only.</td><td>Administration &gt; Email</td><td>data/config</td></tr>
-<tr><td>19</td><td><code>mail_queue</code></td><td>Every email waiting, sent or failed, with exactly what was sent.</td><td>Administration &gt; Email</td><td>Not carried</td></tr>
-<tr><td>20</td><td><code>email_group</code></td><td>Named groups of recipients.</td><td>Administration &gt; Email groups</td><td>data/sample</td></tr>
-<tr><td>21</td><td><code>email_group_member</code></td><td>Who is in an email group.</td><td>Administration &gt; Email groups</td><td>data/sample</td></tr>
-<tr><td>22</td><td><code>inbox_item</code></td><td>Messages inside Lego.</td><td>Inbox, bell</td><td>data/sample</td></tr>
-<tr><td>23</td><td><code>notification_rule</code></td><td>When risk owners are reminded.</td><td>Administration &gt; Risk notifications</td><td>data/config</td></tr>
-<tr><td>24</td><td><code>notification_delivery</code></td><td>Risk reminders already sent.</td><td>Runs by itself</td><td>Not carried</td></tr></tbody></table></div>
+<div class="t"><table><thead><tr><th>#</th><th>Table</th><th>What it does</th><th>Where it is used</th><th>Carried in</th></tr></thead><tbody><tr><td>22</td><td><code>notification_setting</code></td><td>Email, reminders and Teams. One row only.</td><td>Administration &gt; Email</td><td>data/config</td></tr>
+<tr><td>23</td><td><code>mail_queue</code></td><td>Every email waiting, sent or failed, with exactly what was sent.</td><td>Administration &gt; Email</td><td>Not carried</td></tr>
+<tr><td>24</td><td><code>email_group</code></td><td>Named groups of recipients.</td><td>Administration &gt; Email groups</td><td>data/sample</td></tr>
+<tr><td>25</td><td><code>email_group_member</code></td><td>Who is in an email group.</td><td>Administration &gt; Email groups</td><td>data/sample</td></tr>
+<tr><td>26</td><td><code>inbox_item</code></td><td>Messages inside Lego.</td><td>Inbox, bell</td><td>data/sample</td></tr>
+<tr><td>27</td><td><code>notification_rule</code></td><td>When risk owners are reminded.</td><td>Administration &gt; Risk notifications</td><td>data/config</td></tr>
+<tr><td>28</td><td><code>notification_delivery</code></td><td>Risk reminders already sent.</td><td>Runs by itself</td><td>Not carried</td></tr></tbody></table></div>
 <h3 id="reports">Reports</h3>
-<div class="t"><table><thead><tr><th>#</th><th>Table</th><th>What it does</th><th>Where it is used</th><th>Carried in</th></tr></thead><tbody><tr><td>25</td><td><code>report_template</code></td><td>What a report contains.</td><td>Reports</td><td>data/config</td></tr>
-<tr><td>26</td><td><code>report_schedule</code></td><td>When a report is sent, and to which groups.</td><td>Reports</td><td>data/sample</td></tr>
-<tr><td>27</td><td><code>report_run</code></td><td>Every time a report was sent or failed.</td><td>Reports</td><td>Not carried</td></tr></tbody></table></div>
+<div class="t"><table><thead><tr><th>#</th><th>Table</th><th>What it does</th><th>Where it is used</th><th>Carried in</th></tr></thead><tbody><tr><td>29</td><td><code>report_template</code></td><td>What a report contains.</td><td>Reports</td><td>data/config</td></tr>
+<tr><td>30</td><td><code>report_schedule</code></td><td>When a report is sent, and to which groups.</td><td>Reports</td><td>data/sample</td></tr>
+<tr><td>31</td><td><code>report_run</code></td><td>Every time a report was sent or failed.</td><td>Reports</td><td>Not carried</td></tr></tbody></table></div>
 <h3 id="lists-and-settings">Lists and settings</h3>
-<div class="t"><table><thead><tr><th>#</th><th>Table</th><th>What it does</th><th>Where it is used</th><th>Carried in</th></tr></thead><tbody><tr><td>28</td><td><code>app_setting</code></td><td>Settings that differ from their defaults (see Configuration).</td><td>Administration &gt; Settings</td><td>data/config</td></tr>
-<tr><td>29</td><td><code>value_list</code></td><td>The dropdown lists, such as Region and Crew.</td><td>Administration &gt; Value lists</td><td>data/config</td></tr>
-<tr><td>30</td><td><code>value_list_item</code></td><td>The choices in each dropdown list.</td><td>Administration &gt; Value lists</td><td>data/config</td></tr>
-<tr><td>31</td><td><code>category</code></td><td>Risk categories.</td><td>Administration &gt; Value lists</td><td>data/config</td></tr>
-<tr><td>32</td><td><code>severity</code></td><td>Risk severities, with the days allowed to fix one.</td><td>Administration &gt; Value lists</td><td>data/config</td></tr>
-<tr><td>33</td><td><code>status</code></td><td>The statuses of a risk.</td><td>Administration &gt; Lifecycle</td><td>data/config</td></tr>
-<tr><td>34</td><td><code>status_transition</code></td><td>Which status may follow which, and what that step needs.</td><td>Administration &gt; Lifecycle</td><td>data/config</td></tr>
-<tr><td>35</td><td><code>tag</code></td><td>Labels for risks.</td><td>Administration &gt; Value lists</td><td>data/config</td></tr>
-<tr><td>36</td><td><code>field_definition</code></td><td>Extra fields on risks and SWCIs.</td><td>Administration &gt; Custom fields</td><td>data/config</td></tr>
-<tr><td>37</td><td><code>saved_view</code></td><td>Filters and columns people saved in the Risk Explorer.</td><td>Risk Explorer</td><td>Not carried</td></tr></tbody></table></div>
+<div class="t"><table><thead><tr><th>#</th><th>Table</th><th>What it does</th><th>Where it is used</th><th>Carried in</th></tr></thead><tbody><tr><td>32</td><td><code>app_setting</code></td><td>Settings that differ from their defaults (see Configuration).</td><td>Administration &gt; Settings</td><td>data/config</td></tr>
+<tr><td>33</td><td><code>value_list</code></td><td>The dropdown lists, such as Region and Crew.</td><td>Administration &gt; Value lists</td><td>data/config</td></tr>
+<tr><td>34</td><td><code>value_list_item</code></td><td>The choices in each dropdown list.</td><td>Administration &gt; Value lists</td><td>data/config</td></tr>
+<tr><td>35</td><td><code>category</code></td><td>Risk categories.</td><td>Administration &gt; Value lists</td><td>data/config</td></tr>
+<tr><td>36</td><td><code>severity</code></td><td>Risk severities, with the days allowed to fix one.</td><td>Administration &gt; Value lists</td><td>data/config</td></tr>
+<tr><td>37</td><td><code>status</code></td><td>The statuses of a risk.</td><td>Administration &gt; Lifecycle</td><td>data/config</td></tr>
+<tr><td>38</td><td><code>status_transition</code></td><td>Which status may follow which, and what that step needs.</td><td>Administration &gt; Lifecycle</td><td>data/config</td></tr>
+<tr><td>39</td><td><code>tag</code></td><td>Labels for risks.</td><td>Administration &gt; Value lists</td><td>data/config</td></tr>
+<tr><td>40</td><td><code>field_definition</code></td><td>Extra fields on risks and SWCIs.</td><td>Administration &gt; Custom fields</td><td>data/config</td></tr>
+<tr><td>41</td><td><code>saved_view</code></td><td>Filters and columns people saved in the Risk Explorer.</td><td>Risk Explorer</td><td>Not carried</td></tr></tbody></table></div>
 <h3 id="risk-register">Risk register</h3>
-<div class="t"><table><thead><tr><th>#</th><th>Table</th><th>What it does</th><th>Where it is used</th><th>Carried in</th></tr></thead><tbody><tr><td>38</td><td><code>risk</code></td><td>The risks.</td><td>Risk Explorer</td><td>data/sample</td></tr>
-<tr><td>39</td><td><code>risk_application</code></td><td>Which SWCIs a risk is about.</td><td>Risk</td><td>data/sample</td></tr>
-<tr><td>40</td><td><code>risk_tag</code></td><td>The labels of a risk.</td><td>Risk</td><td>data/sample</td></tr>
-<tr><td>41</td><td><code>risk_initiative</code></td><td>Risks that belong to an initiative.</td><td>Risk, Initiatives</td><td>data/sample</td></tr>
-<tr><td>42</td><td><code>risk_comment</code></td><td>Comments on a risk.</td><td>Risk</td><td>data/sample</td></tr>
-<tr><td>43</td><td><code>risk_evidence</code></td><td>Links and files attached to a risk.</td><td>Risk</td><td>data/sample</td></tr>
-<tr><td>44</td><td><code>risk_evidence_file</code></td><td>What is in the attached files. Apart from risk_evidence, so lists stay fast.</td><td>Risk</td><td>data/sample</td></tr>
-<tr><td>45</td><td><code>risk_approval</code></td><td>Steps that need a second person, waiting or decided.</td><td>Risk, Inbox</td><td>data/sample</td></tr>
-<tr><td>46</td><td><code>risk_follow</code></td><td>Who follows which risk.</td><td>Risk</td><td>data/sample</td></tr>
-<tr><td>47</td><td><code>risk_snapshot</code></td><td>Each risk's state per day, for trends. Filled by manage.py snapshot.</td><td>Risk Control Tower</td><td>Not carried</td></tr>
-<tr><td>48</td><td><code>import_batch</code></td><td>Every bulk import of risks and how it went.</td><td>Risk import</td><td>Not carried</td></tr></tbody></table></div>
+<div class="t"><table><thead><tr><th>#</th><th>Table</th><th>What it does</th><th>Where it is used</th><th>Carried in</th></tr></thead><tbody><tr><td>42</td><td><code>risk</code></td><td>The risks.</td><td>Risk Explorer</td><td>data/sample</td></tr>
+<tr><td>43</td><td><code>risk_application</code></td><td>Which SWCIs a risk is about.</td><td>Risk</td><td>data/sample</td></tr>
+<tr><td>44</td><td><code>risk_tag</code></td><td>The labels of a risk.</td><td>Risk</td><td>data/sample</td></tr>
+<tr><td>45</td><td><code>risk_initiative</code></td><td>Risks that belong to an initiative.</td><td>Risk, Initiatives</td><td>data/sample</td></tr>
+<tr><td>46</td><td><code>risk_comment</code></td><td>Comments on a risk.</td><td>Risk</td><td>data/sample</td></tr>
+<tr><td>47</td><td><code>risk_evidence</code></td><td>Links and files attached to a risk.</td><td>Risk</td><td>data/sample</td></tr>
+<tr><td>48</td><td><code>risk_evidence_file</code></td><td>What is in the attached files. Apart from risk_evidence, so lists stay fast.</td><td>Risk</td><td>data/sample</td></tr>
+<tr><td>49</td><td><code>risk_approval</code></td><td>Steps that need a second person, waiting or decided.</td><td>Risk, Inbox</td><td>data/sample</td></tr>
+<tr><td>50</td><td><code>risk_follow</code></td><td>Who follows which risk.</td><td>Risk</td><td>data/sample</td></tr>
+<tr><td>51</td><td><code>risk_snapshot</code></td><td>Each risk's state per day, for trends. Filled by manage.py snapshot.</td><td>Risk Control Tower</td><td>Not carried</td></tr>
+<tr><td>52</td><td><code>import_batch</code></td><td>Every bulk import of risks and how it went.</td><td>Risk import</td><td>Not carried</td></tr></tbody></table></div>
 <h3 id="audit">Audit</h3>
-<div class="t"><table><thead><tr><th>#</th><th>Table</th><th>What it does</th><th>Where it is used</th><th>Carried in</th></tr></thead><tbody><tr><td>49</td><td><code>audit_event</code></td><td>Every change. Rows can't be changed or deleted: a trigger in the database refuses it.</td><td>Administration &gt; Audit log</td><td>Not carried</td></tr>
-<tr><td>50</td><td><code>alembic_version</code></td><td>The version of these tables. One row; only the upgrades write it.</td><td>manage.py migrate</td><td>Not carried</td></tr></tbody></table></div>
+<div class="t"><table><thead><tr><th>#</th><th>Table</th><th>What it does</th><th>Where it is used</th><th>Carried in</th></tr></thead><tbody><tr><td>53</td><td><code>audit_event</code></td><td>Every change. Rows can't be changed or deleted: a trigger in the database refuses it.</td><td>Administration &gt; Audit log</td><td>Not carried</td></tr>
+<tr><td>54</td><td><code>alembic_version</code></td><td>The version of these tables. One row; only the upgrades write it.</td><td>manage.py migrate</td><td>Not carried</td></tr></tbody></table></div>
 <h2 id="configuration">Configuration</h2>
 <h3 id="1-the-file-server-config-app-yaml">1. The file: server/config/app.yaml</h3>
 <p>The only configuration file. It says where the database is, and nothing else.</p>
@@ -102,7 +106,9 @@ td:first-child { min-width: 20px; } code { font: 12.5px Consolas, monospace; col
 <tr><td><code>database.echo</code></td><td><code>false</code></td><td>Writes every SQL statement to the log, for looking for problems</td></tr></tbody></table></div>
 <h3 id="2-settings-in-the-database">2. Settings in the database</h3>
 <p>Administration &gt; Settings, table <code>app_setting</code>. Only values that differ from the default are stored. Settings marked No belong to one environment and are not carried.</p>
-<div class="t"><table><thead><tr><th>Setting</th><th>Default</th><th>What it does</th><th>Server variable that wins</th><th>Carried</th></tr></thead><tbody><tr><td><code>features.risks</code></td><td><code>false</code></td><td>Shows the risk register's screens and reports</td><td><code>LEGO_RISKS</code></td><td>Yes</td></tr>
+<div class="t"><table><thead><tr><th>Setting</th><th>Default</th><th>What it does</th><th>Server variable that wins</th><th>Carried</th></tr></thead><tbody><tr><td><code>auth.passwords</code></td><td><code>false</code></td><td>Password sign-in: everyone signs in with their login name and a password</td><td><code>LEGO_AUTH_PASSWORDS</code></td><td>No</td></tr>
+<tr><td><code>auth.session_hours</code></td><td><code>12</code></td><td>Hours someone stays signed in</td><td></td><td>No</td></tr>
+<tr><td><code>features.risks</code></td><td><code>false</code></td><td>Shows the risk register's screens and reports</td><td><code>LEGO_RISKS</code></td><td>Yes</td></tr>
 <tr><td><code>policy.require_reason_on_due_date_extension</code></td><td><code>true</code></td><td>Asks why when a risk's due date moves later</td><td></td><td>Yes</td></tr>
 <tr><td><code>policy.due_windows</code></td><td><code>[7, 15, 30]</code></td><td>Steps shown for upcoming dates, in days</td><td></td><td>Yes</td></tr>
 <tr><td><code>directory.provider</code></td><td><code>"local"</code></td><td>People search: local (Lego users) or ldap (Active Directory)</td><td><code>LEGO_DIRECTORY_PROVIDER</code></td><td>No</td></tr>
@@ -116,12 +122,15 @@ td:first-child { min-width: 20px; } code { font: 12.5px Consolas, monospace; col
 <tr><td><code>directory.ldap.search_filter</code></td><td>(standard filter)</td><td>How people are searched; {q} is what was typed</td><td></td><td>No</td></tr>
 <tr><td><code>directory.ldap.page_size</code></td><td><code>25</code></td><td>Most results</td><td></td><td>No</td></tr>
 <tr><td><code>directory.ldap.timeout_seconds</code></td><td><code>5</code></td><td>Seconds before giving up</td><td></td><td>No</td></tr>
-<tr><td><code>cors_origins</code></td><td>(empty)</td><td>Other websites that may call Lego</td><td><code>LEGO_CORS_ORIGINS</code></td><td>No</td></tr></tbody></table></div>
+<tr><td><code>cors_origins</code></td><td>(empty)</td><td>Other websites that may call Lego</td><td><code>LEGO_CORS_ORIGINS</code></td><td>No</td></tr>
+<tr><td><code>support.url</code></td><td>(empty)</td><td>Where Get support in About and Help goes: a web page or an email address</td><td></td><td>Yes</td></tr>
+<tr><td><code>chase.escalate_after</code></td><td><code>0</code></td><td>Days overdue and not reported before the stream leads and risk leads are told (Administration &gt; Email &gt; Reminders); 0 never</td><td></td><td>Yes</td></tr></tbody></table></div>
 <h3 id="3-environment-variables-on-the-server">3. Environment variables on the server</h3>
 <p>They win over the file and the database. None is required. Those marked Only here can't be set anywhere else.</p>
 <div class="t"><table><thead><tr><th>Variable</th><th>What it does</th><th>Can be set elsewhere</th></tr></thead><tbody><tr><td><code>LEGO_DB_URL</code></td><td>Database connection, instead of app.yaml</td><td>Yes</td></tr>
 <tr><td><code>LEGO_DB_SCHEMA</code></td><td>Schema, instead of app.yaml</td><td>Yes</td></tr>
 <tr><td><code>LEGO_AUTH_MODE</code></td><td>Sign-in: header (company sign-in, the default), dev (everyone is an admin: own machine only), or entra (not built yet)</td><td>Only here</td></tr>
+<tr><td><code>LEGO_AUTH_PASSWORDS</code></td><td>Password sign-in on or off, whatever Administration &gt; Settings says (false: the way back in when locked out)</td><td>Only here</td></tr>
 <tr><td><code>LEGO_LDAP_BIND_PASSWORD</code></td><td>Password of the directory's service account</td><td>Only here</td></tr>
 <tr><td><code>LEGO_DEV_USER</code></td><td>Who you are with dev sign-in</td><td>Only here</td></tr>
 <tr><td><code>LEGO_DEV_ROLES</code></td><td>Roles with dev sign-in</td><td>Only here</td></tr>
@@ -139,8 +148,8 @@ td:first-child { min-width: 20px; } code { font: 12.5px Consolas, monospace; col
 <h3 id="4-what-a-new-environment-gets">4. What a new environment gets</h3>
 <p>See docs/new-environment.md.</p>
 <div class="t"><table><thead><tr><th>Folder</th><th>Tables</th><th>What</th><th>Loaded with</th></tr></thead><tbody><tr><td><code>data/config</code></td><td>14</td><td>Lists, statuses, templates and settings, for every environment. Email arrives switched off, without addresses or passwords</td><td><code>manage.py data load</code></td></tr>
-<tr><td><code>data/sample</code></td><td>27</td><td>People, streams, SWCIs, initiatives and work, to try Lego out. Never in production</td><td><code>manage.py data load --sample</code></td></tr>
-<tr><td>Not carried</td><td>9</td><td>History and personal data of one environment: audit log, emails, reminders, saved views</td><td></td></tr></tbody></table></div>
+<tr><td><code>data/sample</code></td><td>29</td><td>People, streams, SWCIs, initiatives and work, to try Lego out. Never in production</td><td><code>manage.py data load --sample</code></td></tr>
+<tr><td>Not carried</td><td>11</td><td>History and personal data of one environment: audit log, emails, reminders, saved views</td><td></td></tr></tbody></table></div>
 </main>
 <script>
 document.querySelector('nav input').addEventListener('input', function () {

@@ -36,8 +36,10 @@ def _text(n, pattern=None, empty=True):
 
 
 ATTR = r"[A-Za-z][A-Za-z0-9\-]*"
-# key -> is this value allowed? Anything not listed here can't be set in the database: not the sign-in, not a password.
+# key -> is this value allowed? Anything not listed here can't be set in the database: not the sign-in mode, not a password.
 KEYS = {
+    "auth.passwords": lambda v: isinstance(v, bool),
+    "auth.session_hours": _int(1, 168),
     "features.risks": lambda v: isinstance(v, bool),
     "policy.require_reason_on_due_date_extension": lambda v: isinstance(v, bool),
     "policy.due_windows": lambda v: isinstance(v, list) and 1 <= len(v) <= 6 and len(set(map(str, v))) == len(v) and all(_int(1, 365)(x) for x in v),
@@ -53,14 +55,18 @@ KEYS = {
     "directory.ldap.page_size": _int(1, 200),
     "directory.ldap.timeout_seconds": _int(1, 60),
     "cors_origins": lambda v: isinstance(v, list) and len(v) <= 20 and all(isinstance(x, str) and ORIGIN.fullmatch(x) for x in v),
+    "support.url": _text(500, r"https?://\S+|(mailto:)?[^\s@]+@[^\s@]+\.[^\s@]+"),
+    "chase.escalate_after": _int(0, 90),
 }
 WANTED = {"policy.due_windows": "1 to 6 different numbers of days, each 1 to 365", "directory.ldap.url": "An address like ldaps://dc01.example.com:636",
           "directory.ldap.search_filter": "Has to contain {q} and have matching brackets", "directory.ldap.page_size": "1 to 200",
-          "directory.ldap.timeout_seconds": "1 to 60", "cors_origins": "Addresses like https://lego.example.com, without a path"}
-ENV = {"features.risks": "LEGO_RISKS", "directory.provider": "LEGO_DIRECTORY_PROVIDER", "directory.ldap.url": "LEGO_LDAP_URL",
+          "directory.ldap.timeout_seconds": "1 to 60", "auth.session_hours": "1 to 168 hours", "cors_origins": "Addresses like https://lego.example.com, without a path",
+          "support.url": "A web address (https://…) or an email address",
+          "chase.escalate_after": "0 (off) to 90 days"}
+ENV = {"auth.passwords": "LEGO_AUTH_PASSWORDS", "features.risks": "LEGO_RISKS", "directory.provider": "LEGO_DIRECTORY_PROVIDER", "directory.ldap.url": "LEGO_LDAP_URL",
        "directory.ldap.base_dn": "LEGO_LDAP_BASE_DN", "directory.ldap.bind_dn": "LEGO_LDAP_BIND_DN", "cors_origins": "LEGO_CORS_ORIGINS"}
 # Belong to one environment: never exported to another.
-LOCAL = ("directory.", "cors_origins")
+LOCAL = ("auth.", "directory.", "cors_origins")
 
 
 def get_at(s: Settings, key: str):

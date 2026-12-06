@@ -342,9 +342,9 @@
   .nav { padding: 10px; position: sticky; top: calc(var(--header-h) + 12px); max-height: calc(100vh - 140px); overflow: auto; }
   .g { padding: 12px 10px 5px; font-size: var(--text-sm); font-weight: 600; color: var(--text-4); } .nav button { display: flex; justify-content: space-between; align-items: center; width: 100%; padding: 9px 11px; border: 0; border-radius: 12px; background: none; color: var(--text-2); font: inherit; font-weight: 550; cursor: pointer; text-align: left; transition: background .12s; } .nav button:hover { background: var(--row-hover); color: var(--text-1); } .nav button.on { background: var(--wash); color: var(--text-1); font-weight: 650; } .nav b { font-size: var(--text-sm); color: var(--text-4); font-weight: 600; font-variant-numeric: tabular-nums; }
   .newlist { margin-top: 8px; color: var(--accent) !important; justify-content: flex-start !important; gap: 6px; }
-  .main header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 20px 20px 14px; flex-wrap: wrap; }
+  .main header { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; padding: 12px 14px 10px; flex-wrap: wrap; }
   .main header p { margin: 3px 0 0; max-width: 620px; }
-  .addrow { display: flex; align-items: center; gap: 8px; margin: 0 16px 12px; padding: 8px; border-radius: 17px; background: var(--wash-2); flex-wrap: wrap; }
+  .addrow { display: flex; align-items: center; gap: 6px; margin: 0 12px 10px; padding: 6px; border-radius: 10px; background: var(--wash-2); flex-wrap: wrap; }
   .addrow.busy { opacity: 0.7; }
   .addrow .v { width: 150px; }
   .addrow .l { flex: 1 1 220px; }
@@ -381,7 +381,7 @@
   .switch input:checked + .track::after { transform: translateX(14px); }
   .switch input:focus-visible + .track { box-shadow: 0 0 0 3px var(--accent-glow); }
   .xb { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--text-4); cursor: pointer; } .xb:hover { background: var(--error-soft); color: var(--error); }
-  .none { text-align: center; color: var(--text-4); padding: 24px !important; }
+  .none { text-align: center; color: var(--text-4); padding: 16px !important; }
   textarea { width: 100%; }
   .form { display: flex; flex-direction: column; gap: 12px; }
   @media (max-width: 900px) { .vl { grid-template-columns: 1fr; } .nav { position: static; max-height: none; } }

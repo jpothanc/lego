@@ -74,7 +74,7 @@ class FastLists:
                 self._busy.pop(key, None)
         _, _, tag, body, packed = hit
         # The answer depends on who asks, so no shared cache may keep it and nobody may use it unchecked.
-        h = {"ETag": tag, "Cache-Control": "private, no-cache", "Vary": "Accept-Encoding, X-User, X-Roles, X-Stream"}
+        h = {"ETag": tag, "Cache-Control": "private, no-cache", "Vary": "Accept-Encoding, X-User, X-Roles, X-Stream, X-Act-As"}
         seen = [x.strip().removeprefix("W/") for x in (request.headers.get("if-none-match") or "").split(",")]
         if tag in seen:
             return Response(status_code=304, headers=h)

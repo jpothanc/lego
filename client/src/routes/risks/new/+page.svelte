@@ -6,7 +6,7 @@
   import { toast } from '$lib/toast.svelte';
 </script>
 
-<div class="page narrow">
+<div class="page narrow dense">
   <div class="page-head">
     <div>
       <a class="small back" href="/risks"><Icon name="arrowLeft" size={13} />Risk Explorer</a>

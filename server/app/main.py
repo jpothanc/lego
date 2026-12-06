@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 
 from app.api.deps import Services
 from app.api.routes import router
-from app.core.context import client_ip, correlation_id, new_correlation_id, user_agent
+from app.core.context import acting, client_ip, correlation_id, new_correlation_id, user_agent
 from app.core.errors import LegoError
 from app.core.settings import Settings, get_settings
 from app.db.engine import Database
@@ -57,6 +57,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         ip = fwd.split(",")[0].strip() if fwd else (request.client.host if request.client else None)
         t_ip = client_ip.set(ip[:64] if ip else None)
         t_ua = user_agent.set((request.headers.get("user-agent") or "")[:300] or None)
+        t_act = acting.set({})
         start = time.perf_counter()
         try:
             response = await call_next(request)
@@ -64,6 +65,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
             correlation_id.reset(token)
             client_ip.reset(t_ip)
             user_agent.reset(t_ua)
+            acting.reset(t_act)
         ms = int((time.perf_counter() - start) * 1000)
         response.headers["X-Correlation-Id"] = cid
         response.headers["X-Duration-Ms"] = str(ms)
@@ -104,6 +106,11 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
             return JSONResponse({"status": "degraded", "database": str(exc)[:300]}, status_code=503)
 
     app.include_router(router)
+
+    @app.on_event("shutdown")
+    def _close_live_streams():
+        from app.services import live
+        live.hub.close_all()          # open browser streams end cleanly; they reconnect when the server is back
     return app
 
 
@@ -133,9 +140,13 @@ def _start_work_reminders(app: FastAPI, every_s: int = 1800) -> None:
         while True:
             try:
                 if 7 <= datetime.now().hour < 19:
+                    app.state.services.prio.notice_reminders()       # changes not emailed for hours: remind who made them
                     r = app.state.services.prio.reminders()
                     if r["emails"] or r["failed"]:
                         logging.getLogger("lego.work").info("work reminders: %s", r)
+                    c = app.state.services.prio.escalate()          # Administration > Email > Reminders; off by default
+                    if any(c.values()):
+                        logging.getLogger("lego.work").info("escalation: %s", c)
             except Exception:  # noqa: BLE001 - keep the loop alive; next tick retries
                 logging.getLogger("lego.work").exception("work reminders failed")
             time.sleep(every_s)
@@ -152,6 +163,10 @@ def _start_score_freezing(app: FastAPI, every_s: int = 6 * 3600) -> None:
                 app.state.services.scores.freeze_due()
             except Exception:  # noqa: BLE001 - keep the loop alive; next tick retries
                 logging.getLogger("lego.scores").exception("score freezing failed")
+            try:
+                app.state.services.usage.purge()             # usage older than services/usage.USAGE_DAYS
+            except Exception:  # noqa: BLE001
+                logging.getLogger("lego.usage").exception("usage purge failed")
             time.sleep(every_s)
     threading.Thread(target=run, name="lego-scores", daemon=True).start()
 

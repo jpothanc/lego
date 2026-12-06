@@ -6,6 +6,7 @@
   import Badge from '$lib/components/Badge.svelte';
   import EvidencePanel from '$lib/components/EvidencePanel.svelte';
   import Icon from '$lib/components/Icon.svelte';
+  import { glide } from '$lib/glide';
   import Modal from '$lib/components/Modal.svelte';
   import RiskForm from '$lib/components/RiskForm.svelte';
   import { ago, fmtDate, fmtDateTime, fmtValue, humanize, relDays } from '$lib/format';
@@ -254,7 +255,7 @@
 
 <svelte:window onmousedown={outsideShare} />
 
-<div class="page">
+<div class="page dense">
   <a class="small back" href="/risks"><Icon name="arrowLeft" size={13} />Risk Explorer</a>
 
   {#if error}
@@ -370,10 +371,10 @@
         {/if}
 
         <div class="card">
-          <div class="tabs">
-            <button class:on={tab === 'activity'} onclick={() => (tab = 'activity')}><Icon name="history" size={14} />Activity <span class="muted">{history.length}</span></button>
-            <button class:on={tab === 'comments'} onclick={() => (tab = 'comments')}><Icon name="message" size={14} />Comments <span class="muted">{comments.length}</span></button>
-          </div>
+          <div class="tb"><div class="tabs" use:glide>
+            <button class:on={tab === 'activity'} onclick={() => (tab = 'activity')}><Icon name="history" size={15} />Activity<em>{history.length}</em></button>
+            <button class:on={tab === 'comments'} onclick={() => (tab = 'comments')}><Icon name="message" size={15} />Comments<em>{comments.length}</em></button>
+          </div></div>
           <div class="card-body">
             {#if tab === 'activity'}
               <ol class="timeline">
@@ -535,9 +536,9 @@
 
 <style>
   .back { display: inline-flex; align-items: center; gap: 4px; color: var(--text-3); margin-bottom: 10px; }
-  .head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; margin-bottom: 16px; flex-wrap: wrap; }
+  .head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; margin-bottom: 10px; flex-wrap: wrap; }
   .title-block { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1 1 480px; }
-  .title-block h1 { font-size: 22px; line-height: 1.25; }
+  .title-block h1 { font-size: 19px; line-height: 1.25; }
   .wrap { flex-wrap: wrap; }
   .acts { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
   .share { position: relative; }
@@ -562,9 +563,7 @@
   .app { display: flex; flex-direction: column; gap: 2px; padding: 8px; border-radius: var(--radius-sm); border: 1px solid var(--border-1); color: var(--text-1); text-decoration: none; }
   .app:hover { border-color: var(--border-3); text-decoration: none; }
   .app .chip { margin-left: 6px; }
-  .tabs { display: flex; gap: 2px; padding: 8px 8px 0; border-bottom: 1px solid var(--border-1); }
-  .tabs button { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text-3); font: inherit; font-size: var(--text-md); font-weight: 500; cursor: pointer; }
-  .tabs button.on { color: var(--text-1); border-bottom-color: var(--accent); }
+  .tb { padding: 8px 8px 0; } .tb .tabs { margin-bottom: 0; }
   .timeline { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
   .timeline li { position: relative; padding: 0 0 14px 18px; border-left: 1px solid var(--border-2); margin-left: 4px; font-size: var(--text-md); }
   .timeline li::before { content: ''; position: absolute; left: -5px; top: 4px; width: 9px; height: 9px; border-radius: 50%; background: var(--bg-1); border: 2px solid var(--accent); }

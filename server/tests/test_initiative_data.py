@@ -337,3 +337,43 @@ def test_every_row_needs_a_swci(w):
     r = c.post(w["i"] + "/items/import", json=b).json()
     assert r["summary"]["create"] == 0 and r["missing_required"] == ["SWCI"]
     assert all(i["application"] for i in _items(w)["items"])
+
+
+def test_board_card_facts(w):
+    """Each card says how many rows name a SWCI, how many different SWCIs, what is late and what's next."""
+    c = w["c"]
+    _schema(w)
+    card = lambda: next(x for x in c.get("/api/v1/initiatives/board").json()["items"] if x["id"] == w["iid"])
+    empty = card()
+    assert empty["created_at"] and empty["created_by"]
+    assert empty["facts"] == {"swci_rows": 0, "swcis": 0, "no_swci": 0, "crews": 0, "overdue": 0, "next_due": None, "last_activity": None}
+    for host, app, due in (("h1", "a1", "2020-01-01"), ("h2", "a1", "2099-03-01"), ("h3", "a2", "2099-01-15"), ("h4", "a2", None)):
+        r = c.post(w["i"] + "/items", json={"attributes": {"hostname": host}, "application_id": w[app]["id"], "due_date": due})
+        assert r.status_code == 201, r.text
+    f = card()["facts"]
+    assert (f["swci_rows"], f["swcis"], f["no_swci"]) == (4, 2, 0)
+    assert f["overdue"] == 1 and f["next_due"] == "2099-01-15" and f["last_activity"]
+
+
+def test_card_opens_swcis_crews_and_overdue(w):
+    """Clicking a board card's numbers: each SWCI with its rows, the crews behind them, and the overdue rows."""
+    c = w["c"]
+    _schema(w)
+    crew = c.post("/api/v1/crews", json={"stream_id": w["at"]["id"], "name": "Hosts"}).json()
+    assert c.put("/api/v1/crews/%d/swcis" % crew["id"], json={"application_ids": [w["a1"]["id"]], "mode": "add"}).status_code == 200
+    for host, app, due in (("h1", "a1", "2020-01-01"), ("h2", "a1", "2099-03-01"), ("h3", "a2", None)):
+        assert c.post(w["i"] + "/items", json={"attributes": {"hostname": host}, "application_id": w[app]["id"], "due_date": due}).status_code == 201
+    d = c.get(w["i"] + "/card").json()
+    assert [(s["application"]["swci"], s["rows"], s["overdue"]) for s in d["swcis"]] == [("AT-1", 2, 1), ("CE-1", 1, 0)]
+    assert d["swcis"][0]["crew"] == "Hosts" and d["swcis"][0]["next_due"] == "2099-03-01"
+    hosts = next(x for x in d["crews"] if x["id"] == crew["id"])
+    assert hosts["swcis"] == [w["a1"]["id"]] and hosts["rows"] == 2 and hosts["overdue"] == 1
+    assert d["no_crew"] == [w["a2"]["id"]] and d["can_manage_crews"]
+    assert d["overdue"] == 1 and [x["item"] for x in d["swcis"][0]["items"] if x["overdue"]] == ["h1"]
+    f = next(x for x in c.get("/api/v1/initiatives/board").json()["items"] if x["id"] == w["iid"])["facts"]
+    assert f["overdue"] == 1 and f["swcis"] == 2 and f["crews"] == 1
+    # A member of the other stream sees only their own stream's SWCI, and no crew they can't see.
+    r = c.get(w["i"] + "/card", headers=OUT)
+    o = r.json()
+    assert r.status_code == 200 and [s["application"]["swci"] for s in o["swcis"]] == ["CE-1"]
+    assert o["crews"] == [] and o["overdue"] == 0 and not o["can_manage_crews"]

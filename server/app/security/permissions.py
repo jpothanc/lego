@@ -5,9 +5,10 @@ ROLE_ADMIN = "admin"
 ROLE_USER = "user"
 ROLE_SWCI = "swci_lead"              # sees only the work prioritised for their SWCIs (api/deps.py allow-list)
 ROLE_RISK_MEMBER = "risk_member"     # Risk team: same view as risk lead; assignee of initiatives
-ROLES = (ROLE_ADMIN, ROLE_USER, ROLE_SWCI, ROLE_RISK_MEMBER)
+ROLE_CREW = "crew"                   # follows their crews' SWCIs, risk team in their crews' streams plus the crew view (services/streams.py)
+ROLES = (ROLE_ADMIN, ROLE_USER, ROLE_SWCI, ROLE_RISK_MEMBER, ROLE_CREW)
 ROLE_LABELS = {
-    ROLE_ADMIN: "Admin", ROLE_USER: "User", ROLE_SWCI: "SWCI lead", ROLE_RISK_MEMBER: "Risk team",
+    ROLE_ADMIN: "Admin", ROLE_USER: "User", ROLE_SWCI: "SWCI lead", ROLE_RISK_MEMBER: "Risk team", ROLE_CREW: "Crew",
 }
 
 # Fixed permissions for Risk team (not editable in Users & access). Same working set as a User.

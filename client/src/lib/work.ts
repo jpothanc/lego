@@ -7,11 +7,15 @@ export interface WorkItem {
   status_at: string | null; signed_by: string | null; signed_at: string | null; version: number;
   external_status?: string | null; external_checked_at?: string | null; external_checked_by?: string | null; external_note?: string | null;
   initiative_id?: number | null; mine?: boolean;
+  /** What the SWCI lead reported while it waits in Verify (and kept once done); chases by the Risk team. */
+  reported_status?: string | null; can_chase?: boolean; can_undo_verify?: boolean; chased?: number; chased_at?: string | null;
   can_manage: boolean; can_report: boolean; can_ack?: boolean; can_sign: boolean; can_verify?: boolean; can_complete?: boolean; last_comment: string | null;
 }
 export interface WorkDetail extends WorkItem {
   leads: Lead[]; names: Record<string, string>;
   updates: { at: string; actor: string; action: string; status: string | null; comment: string | null }[];
+  /** Who can be @mentioned in a comment: the people who can see this item and work on it. */
+  mentionable?: { user_id: string; display_name: string }[];
   subject: { title: string; href: string | null; description: string | null; fields: { label: string; value: string }[] } | null;
 }
 export interface Candidate { kind: 'risk' | 'item'; ref_id: number; label: string; title: string; source: string; severity: string | null; score: number | null; status: string; due_date: string | null }
@@ -34,12 +38,19 @@ export const WORK: Record<string, { label: string; color: string }> = {
 /** Statuses SWCI leads can pick when reporting (not verify). */
 export const REPORT = Object.fromEntries(Object.entries(WORK).filter(([k]) => k !== 'verify'));
 export const REPORTED = ['completed', 'affirmed', 'closed'];
+/** The SWCI (application id) and initiative filters of a work list; empty means any. */
+export const workFits = (w: WorkItem, swcis: string[], inis: string[]) =>
+  (!swcis.length || swcis.includes(String(w.application.id))) && (!inis.length || inis.includes(w.label));
 export const needsComment = (s: string) => ['blocked', 'closed'].includes(s);
 /** What to show: sign-off / verify are states of their own for everyone reading the list. */
 export function stage(w: WorkItem): string {
-  if (w.state === 'done') return w.status === 'closed' ? 'Closed, signed off' : w.status === 'affirmed' ? 'Affirmed, signed off' : 'Done, signed off';
+  if (w.state === 'done') {
+    const how = w.kind === 'item' && w.external_status === 'closed' ? 'verified' : 'signed off';
+    return w.status === 'closed' ? `Not needed, ${how}` : w.status === 'affirmed' ? `Affirmed, ${how}` : `Done, ${how}`;
+  }
   if (w.status === 'verify') {
-    return w.external_status === 'closed' ? 'Verify · external closed' : w.external_status === 'open' ? 'Verify · external open' : 'Verify externally';
+    if (w.external_status === 'closed') return 'Verify · external closed';
+    return w.reported_status ? `${WORK[w.reported_status]?.label ?? 'Reported'} · to verify` : 'Verify externally';
   }
   return REPORTED.includes(w.status) ? `${WORK[w.status].label} · awaiting sign-off` : WORK[w.status]?.label ?? w.status;
 }

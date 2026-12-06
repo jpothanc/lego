@@ -21,6 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from app.core.context import utcnow
 from app.db.tables import app_user, inbox_item, risk, risk_follow, team, team_member
 from app.security.principal import Principal
+from app.services import live
 
 MENTION_RE = re.compile(r"@([A-Za-z0-9][A-Za-z0-9._\-\\]{1,127})")
 FIELD_NAMES = {"status_code": "status", "severity_code": "severity", "category_code": "category",
@@ -64,6 +65,8 @@ def notify(conn: Connection, users: Iterable[str], *, kind: str, risk_id: int | 
     conn.execute(insert(inbox_item), [{"user_id": u, "kind": kind, "risk_id": risk_id, "title": title[:300],
                                        "body": (body or None) and body[:1000], "actor": actor, "created_at": now}
                                       for u in uniq])
+    # Their open tabs hear about it once this commits (services/live.py).
+    live.queue(conn, uniq, {"type": "inbox", "kind": kind, "title": title[:300], "actor": actor, "at": now.isoformat() + "Z"})
     return len(uniq)
 
 

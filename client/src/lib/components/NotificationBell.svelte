@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Header bell: unread count + a quick list; the full view is /inbox.
+  // Header bell: unread count + the unread ones (read ones leave the list); the full view is /inbox.
   import { goto } from '$app/navigation';
   import { api } from '$lib/api';
   import Icon from '$lib/components/Icon.svelte';
@@ -18,7 +18,7 @@
     if (open) {
       items = null;
       try {
-        const r = await api.get<{ items: InboxItem[]; unread: number }>('/api/v1/inbox?limit=12');
+        const r = await api.get<{ items: InboxItem[]; unread: number }>('/api/v1/inbox?unread=true&limit=12');
         items = r.items; inbox.unread = r.unread;
       } catch { items = []; }
     }
@@ -32,7 +32,7 @@
   }
   async function readAll() {
     await api.post('/api/v1/inbox/read', {});
-    items = (items ?? []).map((i) => ({ ...i, read: true }));
+    items = [];
     inbox.unread = 0;
   }
   function outside(e: MouseEvent) { if (open && !(e.target as HTMLElement).closest('.bell')) open = false; }

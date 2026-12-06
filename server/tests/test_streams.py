@@ -129,10 +129,10 @@ def test_moving_an_application_brings_its_unstreamed_risks(client):
 def test_users_and_access_shows_stream_roles(client):
     at, ce, app_at, app_ce = _setup(client)
     users = {u["user_id"]: u for u in client.get("/api/v1/admin/users").json()["items"]}
-    assert users["s.lead"]["streams"] == [{"id": at["id"], "name": "Agency Trading", "color": at["color"], "role": "stream_lead"}]
+    assert users["s.lead"]["streams"] == [{"id": at["id"], "name": "Agency Trading", "color": at["color"], "role": "stream_lead", "admin": False}]
     assert users["o.ther"]["streams"][0]["name"] == "Cash Equities" and users["dev.admin"]["streams"] == []
     roles = client.get("/api/v1/admin/roles").json()
-    assert [r["key"] for r in roles["stream_roles"]] == ["stream_lead", "risk_lead", "member"]
+    assert [r["key"] for r in roles["stream_roles"]] == ["stream_admin", "stream_lead", "risk_lead", "member"]
 
 
 def test_choosing_a_stream_shows_only_its_people(client):

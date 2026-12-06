@@ -9,18 +9,26 @@
   import { askConfirm } from '$lib/confirm.svelte';
   import { ago, fmtDateTime } from '$lib/format';
   import type { GridColumn } from '$lib/grid';
-  import { can, listOptions, loadPeople, personName, reloadMeta, teamOf, teamOptions, userOptions } from '$lib/session.svelte';
+  import { can, loadPeople, personName, reloadMeta, teamOf, teamOptions, userOptions } from '$lib/session.svelte';
   import { toast } from '$lib/toast.svelte';
   import type { Contact } from '$lib/work';
   import { giveAccess, picked } from '$lib/access.svelte';
+  import { crewFilterOptions, crewFits, crewOptions, loadCrews } from '$lib/crews.svelte';
+  import FilterMenu from './FilterMenu.svelte';
+
+  // filter: the page's own (Priorities' stream and crew); without one, a Crew filter of its own.
+  let { filter }: { filter?: (c: Contact) => boolean } = $props();
 
   let d = $state.raw<{ items: Contact[]; groups: { id: number; name: string }[]; can_manage_any: boolean; can_write: boolean } | null>(null);
   let error = $state('');
   let selected = $state<(string | number)[]>([]);
   async function load() {
-    try { d = await api.get('/api/v1/work/contacts'); error = ''; } catch (e) { error = (e as Error).message; }
+    try { const [x] = await Promise.all([api.get<typeof d>('/api/v1/work/contacts'), loadCrews()]); d = x; error = ''; } catch (e) { error = (e as Error).message; }
   }
   $effect(() => { load(); });
+  let crewSel = $state<string[]>([]);
+  const crewOpts = $derived(filter ? [] : crewFilterOptions((d?.items ?? []).map((c) => c.crew)));
+  const rows = $derived((d?.items ?? []).filter((c) => (filter ? filter(c) : crewFits(crewSel, c.crew))));
   const lead = (c: Contact) => c.leads.find((l) => l.is_default) ?? null;
   const dels = (c: Contact) => c.leads.filter((l) => !l.is_default);
   const edit = (c: Contact) => c.can_manage || !!d?.can_write;
@@ -91,7 +99,13 @@
   }
 
   // ── change several ───────────────────────────────────────────────────
+  // A crew is part of a stream: another stream, and the crew no longer applies.
+  $effect(() => { if (f?.crew && !crewOptions(f.stream ? Number(f.stream) : null).some((o) => o.value === f!.crew)) f.crew = null; });
+  const fCrews = $derived(f ? crewOptions(f.stream ? Number(f.stream) : null) : []);
+
   let m = $state<null | { items: Contact[]; lead: string | null; del: string | null; crew: string | null; group: string | null }>(null);
+  const mOne = $derived(m && new Set(m.items.map((c) => c.stream_id)).size === 1 ? m.items[0].stream_id : null);
+  const mc = $derived(crewOptions(mOne));
   async function saveMany() {
     if (!m) return;
     busy = true;
@@ -127,7 +141,7 @@
 {:else if !d}<div class="skeleton" style="height:300px"></div>
 {:else}
   <div class="card">
-    <DataGrid rows={d.items} columns={cols} rowKey={(c) => c.id} selectable={d.can_manage_any || d.can_write} bind:selected storageKey="swci-register" exportName="lego-swcis"
+    <DataGrid {rows} columns={cols} rowKey={(c) => c.id} selectable={d.can_manage_any || d.can_write} bind:selected storageKey="swci-register" exportName="lego-swcis"
       height="calc(100vh - 300px)" onrowopen={open}
       rowMenu={(c) => [...(mayGive(c) ? [{ label: 'Give access…', hint: selected.includes(c.id) && selected.length > 1 ? `${selected.length} SWCIs` : '', act: () => give(picked(c, d?.items ?? [], selected, (x) => x.id)) }] : []), ...(edit(c) ? [{ label: 'Edit', hint: 'Enter', act: () => open(c), sep: true }] : [])]}>
       {#snippet toolbar()}
@@ -135,7 +149,8 @@
           <button class="btn sm" onclick={() => (paste = { text: '', make: false, r: null, err: '' })}><Icon name="upload" size={13} />Paste a list</button>{/if}
         {#if selected.length}{@const l = d!.items.filter((c) => selected.includes(c.id) && mayGive(c))}{#if l.length}<button class="btn sm" onclick={() => give(l)}><Icon name="user" size={13} />Give access{l.length > 1 ? ` to ${l.length}` : ''}</button>{/if}{/if}
         {#if selected.length}<button class="btn sm" onclick={() => (m = { items: d!.items.filter((c) => selected.includes(c.id) && edit(c)), lead: null, del: null, crew: null, group: null })}><Icon name="edit" size={13} />Change {selected.length}</button>{/if}
-        {#if d?.items.some((c) => !lead(c))}<span class="chip warn">{d.items.filter((c) => !lead(c)).length} without a lead</span>{/if}
+        {#if crewOpts.length > 1 || crewSel.length}<FilterMenu label="Crew" bind:selected={crewSel} options={crewOpts} />{/if}
+        {#if rows.some((c) => !lead(c))}<span class="chip warn">{rows.filter((c) => !lead(c)).length} without a lead</span>{/if}
       {/snippet}
       {#snippet empty()}<strong>No SWCIs</strong>Add one, or paste your list from Excel.{/snippet}
       {#snippet cell(c: Contact, k: GridColumn<Contact>)}
@@ -177,7 +192,7 @@
       <button class="lk" onclick={() => (more = !more)}><Icon name={more ? 'chevronDown' : 'chevronRight'} size={12} /> Stream, crew and email group</button>
       {#if more}
         <div class="field">Stream<div class="mt"><Select bind:value={f.stream} options={teamOptions(f.c?.stream_id)} clearable disabled={!d!.can_write} placeholder="No stream: only admins can prioritise it" label="Stream" /></div>{#if errs.stream_id}<span class="field-error">{errs.stream_id}</span>{/if}</div>
-        <div class="field">Crew<div class="mt"><Select bind:value={f.crew} options={listOptions('crew', f.crew)} allowCustom clearable placeholder="Choose or type…" label="Crew" /></div></div>
+        <div class="field">Crew<div class="mt"><Select bind:value={f.crew} options={fCrews} clearable disabled={!f.stream || !fCrews.length} placeholder={!f.stream ? 'Put it in a stream first' : fCrews.length ? 'No crew' : 'This stream has no crews yet'} label="Crew" /></div>{#if errs.crew || errs.crew_id}<span class="field-error">{errs.crew || errs.crew_id}</span>{/if}</div>
         <div class="field">Email group<div class="mt"><Select bind:value={f.group} options={d!.groups.map((g) => ({ value: String(g.id), label: g.name }))} clearable placeholder="None" label="Email group" /></div>{#if errs.email_group_id}<span class="field-error">{errs.email_group_id}</span>{/if}</div>
       {/if}
       {#if f.c}<p class="muted small">Last updated {fmtDateTime(f.c.updated_at)} by {personName(f.c.updated_by)}</p>{/if}
@@ -196,7 +211,7 @@
     <div class="form">
       <div class="field">SWCI lead<div class="mt"><Select bind:value={m.lead} options={opts} clearable placeholder="Don't change" label="SWCI lead" /></div></div>
       <div class="field">Delegate<div class="mt"><Select bind:value={m.del} options={opts.filter((o) => o.value !== m!.lead)} clearable placeholder="Don't change" label="Delegate" /></div></div>
-      <div class="field">Crew<div class="mt"><Select bind:value={m.crew} options={listOptions('crew')} allowCustom clearable placeholder="Don't change" label="Crew" /></div></div>
+      <div class="field">Crew<div class="mt"><Select bind:value={m.crew} options={mc} clearable disabled={!mc.length} placeholder={mOne === null ? 'Choose SWCIs of one stream to set a crew' : mc.length ? "Don't change" : 'Their stream has no crews yet'} label="Crew" /></div></div>
       <div class="field">Email group<div class="mt"><Select bind:value={m.group} options={d!.groups.map((g) => ({ value: String(g.id), label: g.name }))} clearable placeholder="Don't change" label="Email group" /></div></div>
     </div>
     {#snippet footer()}<button class="btn" onclick={() => (m = null)}>Cancel</button><button class="btn primary" disabled={busy || !(m!.lead || m!.del || m!.crew || m!.group)} onclick={saveMany}>{busy ? 'Saving…' : 'Save'}</button>{/snippet}
@@ -229,7 +244,7 @@
 <style>
   .form { display: flex; flex-direction: column; gap: 16px; } .duo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 22px; align-items: start; } .duo > :global(p), .duo > .lk { grid-column: 1 / -1; } @media (max-width: 640px) { .duo { grid-template-columns: minmax(0, 1fr); } }
   .mt { margin-top: 4px; }
-  .link { border: 0; background: none; padding: 0; font: inherit; font-family: var(--font-mono, monospace); font-weight: 600; color: var(--accent); cursor: pointer; }
+  .link { border: 0; background: none; padding: 0; font: inherit; font-family: var(--font-mono, monospace); font-size: var(--text-id); font-weight: 600; color: var(--accent); cursor: pointer; }
   .link:disabled { color: inherit; cursor: default; }
   .lk { align-self: flex-start; border: 0; background: none; padding: 2px 0; color: var(--accent); font: inherit; font-size: var(--text-sm); cursor: pointer; display: inline-flex; gap: 4px; align-items: center; }
   .dl { display: flex; align-items: center; padding: 2px 4px 2px 8px; margin-top: 4px; background: var(--bg-3); border-radius: var(--radius-sm); font-weight: 400; }

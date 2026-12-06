@@ -10,6 +10,7 @@ from dataclasses import replace
 
 from fastapi import Request
 
+from app.core.context import acting
 from app.core.errors import Forbidden, NotFound
 from app.core.settings import Settings
 from app.db.engine import Database
@@ -42,6 +43,9 @@ from app.services.access import Access
 from app.api.fast import FastLists
 from app.services.team_view import TeamView
 from app.services.config_service import ConfigService
+from app.services.crews import CrewService
+from app.services.auth_service import AuthService
+from app.services.usage import Usage
 
 
 @dataclass
@@ -75,6 +79,9 @@ class Services:
     config: ConfigService = None
     team_view: TeamView = None
     fast: FastLists = None
+    crews: CrewService = None
+    auth: AuthService = None
+    usage: Usage = None
 
     @classmethod
     def build(cls, settings: Settings, db: Database) -> "Services":
@@ -84,9 +91,11 @@ class Services:
         idata, prio = InitiativeData(db), WorkPriorities(db, settings)
         explorer = Explorer(db, idata, prio)
         users, teams = UserService(db, settings), TeamService(db)
+        users.auth = auth = AuthService(db, settings)
         fast = FastLists(db)
+        scores = Scores(db, prio)
         explorer.memo = fast.memo
-        return cls(fast=fast, team_view=TeamView(db, explorer, prio), config=config, access=Access(db, teams, prio, users), settings=settings, db=db, meta=MetaService(db), risks=risks,
+        return cls(usage=Usage(db), auth=auth, fast=fast, crews=CrewService(db, prio, scores, explorer), team_view=TeamView(db, explorer, prio), config=config, access=Access(db, teams, prio, users), settings=settings, db=db, meta=MetaService(db), risks=risks,
                    apps=ApplicationService(db, settings), analytics=Analytics(db, settings), views=ViewService(db),
                    imports=ImportService(db, settings, risks), users=users,
                    audit=AuditQuery(db), notify=NotifyService(db, settings),
@@ -96,7 +105,7 @@ class Services:
                    evidence=EvidenceService(db, settings, risks),
                    directory=DirectoryService(db, settings),
                    approvals=ApprovalService(db, settings, risks), inbox=inbox,
-                   idata=idata, prio=prio, explorer=explorer, scores=Scores(db, prio), mailer=Mailer(db, settings, prio),
+                   idata=idata, prio=prio, explorer=explorer, scores=scores, mailer=Mailer(db, settings, prio),
                    work=WorkService(db, risks, lambda: ApprovalService(db, settings, risks), inbox))
 
 
@@ -108,12 +117,15 @@ def services(request: Request) -> Services:
 # endpoint is closed to them until it is added here.
 SWCI_LEAD_MAY = [re.compile(p) for p in (
     r"GET /api/v1/me", r"GET /api/v1/meta", r"GET /api/v1/work/mine", r"GET /api/v1/work/items/\d+",
-    r"POST /api/v1/work/items/\d+/report", r"POST /api/v1/work/items/\d+/ack",
+    r"POST /api/v1/work/items/\d+/report", r"POST /api/v1/work/items/\d+/ack", r"POST /api/v1/work/report",   # one or many
+    r"POST /api/v1/work/items/\d+/comments",
     r"GET /api/v1/scores/mine", r"GET /api/v1/scores/\d+", r"POST /api/v1/scores/\d+/notes",
-    r"GET /api/v1/inbox", r"GET /api/v1/inbox/count", r"POST /api/v1/inbox/read",
+    r"GET /api/v1/inbox", r"GET /api/v1/inbox/count", r"POST /api/v1/inbox/read", r"GET /api/v1/events",   # live updates
+    r"POST /api/v1/usage",                                                                                     # their own use, for admins
+    r"GET /api/v1/crews", r"GET /api/v1/crews/progress", r"GET /api/v1/crews/scores", r"GET /api/v1/crews/tower",   # also in a crew
 )]
 
-# Risk team shares the risk-lead view (no endpoint allow-list). Assigning initiatives
+# Risk team and Crew share the risk-lead view (no endpoint allow-list); Crew works in their crews' streams. Assigning initiatives
 # stays with risk/stream leads via can_define; assignees drive their own initiatives.
 
 
@@ -132,6 +144,10 @@ def _wall(request: Request, p: Principal) -> None:
                     raise NotFound("Not found, or it belongs to a stream you don't have access to.")
 
 
+# What an Admin viewing as someone may still POST: dry runs and previews that write nothing.
+VIEW_ONLY_POSTS = re.compile(r"(/preview|/email-preview|/imports/validate|/api/v1/usage)$")   # usage: ignored while viewing as
+
+
 def principal(request: Request) -> Principal:
     p = getattr(request.state, "principal", None)
     if p is None:
@@ -140,8 +156,16 @@ def principal(request: Request) -> Principal:
         call = "%s %s" % (request.method, request.url.path.rstrip("/"))
         if p.is_swci_lead and not any(m.fullmatch(call) for m in SWCI_LEAD_MAY):
             raise Forbidden("Your access level (SWCI lead) only covers the work assigned to your SWCIs.")
+        if p.viewed_by and request.method not in ("GET", "HEAD", "OPTIONS") and not VIEW_ONLY_POSTS.search(request.url.path):
+            # Read-only, unless the Admin switched on "Make changes as …": then the change is made as that person,
+            # and every audit entry of this request also names the Admin who made it (audit.acted_by).
+            holder = acting.get()
+            if request.headers.get("x-view-act") != "1" or holder is None:
+                raise Forbidden("You are viewing Lego as %s, read-only. Switch on \"Make changes as %s\" in the banner to act for them, "
+                                "or go back to your own view." % (p.display_name, p.display_name.split(" ")[0]), {"reason": "viewing_as"})
+            holder["by"] = p.viewed_by
         chosen = request.headers.get("x-stream") or ""
-        if chosen.isdigit() and len(chosen) < 10 and not p.is_swci_lead:
+        if chosen.isdigit() and len(chosen) < 10 and not p.restricted:
             p = replace(p, stream=int(chosen))
         _wall(request, p)
         request.state.principal = p

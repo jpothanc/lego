@@ -10,6 +10,7 @@
   import Fullscreen from '$lib/components/Fullscreen.svelte';
   import FilterMenu from '$lib/components/FilterMenu.svelte';
   import Icon from '$lib/components/Icon.svelte';
+  import { glide } from '$lib/glide';
   import Kpi from '$lib/components/Kpi.svelte';
   import { explorerHref, readFilters, toQuery, type Filters } from '$lib/filters';
   import { fmtDate, relDays } from '$lib/format';
@@ -140,7 +141,7 @@
   const anyFilter = $derived(Object.values(filters).some((v) => (Array.isArray(v) ? v.length : v)));
 </script>
 
-<div class="page">
+<div class="page dense">
   <div class="page-head">
     <div>
       <h1>Risk Control Tower</h1>
@@ -195,8 +196,8 @@
     </section>
 
     <section class="grid">
-      <ChartCard cls="span-2" title="Open vs closed · 12 months" option={trendOpt} height={250} loading={!data} />
-      <ChartCard title="Open by severity" option={sevOpt} height={250} onpick={pickSeverity} loading={!data} />
+      <ChartCard cls="span-2" title="Open vs closed · 12 months" option={trendOpt} height={210} loading={!data} />
+      <ChartCard title="Open by severity" option={sevOpt} height={210} onpick={pickSeverity} loading={!data} />
 
       {#if data && !heat?.applications.length}
         <div class="card span-2"><div class="card-head"><h3>Application risk heatmap</h3></div>
@@ -228,7 +229,7 @@
       <div class="card matrix-card">
         <div class="card-head">
           <h3>Risk matrix</h3>
-          <div class="seg">
+          <div class="seg small" use:glide role="group" aria-label="Score">
             <button class:on={matrixKind === 'inherent'} onclick={() => (matrixKind = 'inherent')}>Inherent</button>
             <button class:on={matrixKind === 'residual'} onclick={() => (matrixKind = 'residual')}>Residual</button>
           </div>
@@ -241,16 +242,16 @@
         </div>
       </div>
 
-      <ChartCard title="By status" option={barOpt(data?.by_status ?? [])} height={230} onpick={pickStatus} loading={!data} />
-      <ChartCard title="Open by category" option={barOpt(data?.by_category ?? [])} height={230} onpick={pickCategory} loading={!data} />
-      <ChartCard title="Open by stream" option={barOpt(data?.by_team ?? [])} height={230} loading={!data}
+      <ChartCard title="By status" option={barOpt(data?.by_status ?? [])} height={190} onpick={pickStatus} loading={!data} />
+      <ChartCard title="Open by category" option={barOpt(data?.by_category ?? [])} height={190} onpick={pickCategory} loading={!data} />
+      <ChartCard title="Open by stream" option={barOpt(data?.by_team ?? [])} height={190} loading={!data}
         onpick={(p) => { const b = data?.by_team?.[p.dataIndex]; if (b) goto(drill({ open: 'true', team: [b.key === null ? 'none' : String(b.key)] })); }} />
-      <ChartCard title="Open by remediation owner" option={barOpt((data?.by_owner ?? []).map((b) => ({ ...b, label: b.key ? personName(b.key) : 'Unassigned' })))} height={230} onpick={pickOwner} loading={!data} />
+      <ChartCard title="Open by remediation owner" option={barOpt((data?.by_owner ?? []).map((b) => ({ ...b, label: b.key ? personName(b.key) : 'Unassigned' })))} height={190} onpick={pickOwner} loading={!data} />
 
-      <ChartCard title="Open risk age" option={barOpt(data?.aging ?? [], false, '#8c8c8c')} height={200} loading={!data}>
+      <ChartCard title="Open risk age" option={barOpt(data?.aging ?? [], false, '#8c8c8c')} height={170} loading={!data}>
         {#snippet extra()}<span class="muted small">since raised</span>{/snippet}
       </ChartCard>
-      <ChartCard title="How late are overdue items" option={barOpt(data?.overdue_aging ?? [], false, '#e60000')} height={200} loading={!data} />
+      <ChartCard title="How late are overdue items" option={barOpt(data?.overdue_aging ?? [], false, '#e60000')} height={170} loading={!data} />
       <div class="card">
         <div class="card-head"><h3>Top applications</h3></div>
         <div class="card-body tight">
@@ -278,16 +279,12 @@
 <style>
   .filters { flex-wrap: wrap; color: var(--text-4); }
   .kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
-  .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; grid-auto-flow: row dense; }
+  .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; grid-auto-flow: row dense; }
   /* :global so it also reaches ChartCard's root element */
   .grid > :global(.span-2) { grid-column: span 2; }
   .matrix-card { display: flex; flex-direction: column; }
-  .matrix-card .mx { flex: 1; min-height: 260px; }
-  .seg { display: inline-flex; border: 1px solid var(--border-2); border-radius: var(--radius-sm); overflow: hidden; }
-  .seg button { border: 0; background: none; padding: 2px 9px; font: inherit; font-size: var(--text-sm); color: var(--text-2); cursor: pointer; }
-  .seg button + button { border-left: 1px solid var(--border-2); }
-  .seg button.on { background: var(--row-selected); color: var(--text-1); font-weight: 600; }
-  .list { display: flex; flex-direction: column; gap: 2px; max-height: 340px; overflow: auto; }
+  .matrix-card .mx { flex: 1; min-height: 220px; }
+  .list { display: flex; flex-direction: column; gap: 2px; max-height: 280px; overflow: auto; }
   .tight { padding-top: 8px; overflow-x: auto; }
   .grid > * { min-width: 0; }
   .due-row { display: grid; grid-template-columns: 82px 1fr auto; align-items: center; gap: 8px; padding: 6px 4px; border-radius: var(--radius-sm); color: var(--text-1); text-decoration: none; font-size: var(--text-md); }

@@ -11,6 +11,8 @@
   import { appFields, can, listLabel, listOptions, personName, reloadMeta, searchPeople, teamOf, teamOptions, userOptions, valueList } from '$lib/session.svelte';
   import { toast } from '$lib/toast.svelte';
   import type { Application } from '$lib/types';
+  import { crewFilterOptions, crewFits, crewOptions, loadCrews } from '$lib/crews.svelte';
+  import FilterMenu from '$lib/components/FilterMenu.svelte';
 
   // The registry is small (hundreds), so the grid loads it once and does
   // search / sort / column filters instantly in the browser.
@@ -27,8 +29,18 @@
 
   // ?stream=<id>|none narrows the registry (links from stream pages / admin).
   const streamF = $derived(page.url.searchParams.get('stream'));
-  const shown = $derived((items ?? []).filter((a) => !streamF || (streamF === 'none' ? !a.stream_id : String(a.stream_id) === streamF)));
-  function setStream(v: string | null) { goto(v ? `/applications?stream=${v}` : '/applications', { replaceState: true, keepFocus: true, noScroll: true }); }
+  // ?crew=<name>,- narrows it to crews ("-" = no crew), within the stream when one is chosen.
+  const crewSel = $derived((page.url.searchParams.get('crew') ?? '').split(',').filter(Boolean));
+  const inStream = $derived((items ?? []).filter((a) => !streamF || (streamF === 'none' ? !a.stream_id : String(a.stream_id) === streamF)));
+  const crewOpts = $derived(crewFilterOptions(inStream.map((a) => a.crew)));
+  const shown = $derived(inStream.filter((a) => crewFits(crewSel, a.crew)));
+  function go(stream: string | null, crew: string[]) {
+    const p = new URLSearchParams();
+    if (stream) p.set('stream', stream);
+    if (crew.length) p.set('crew', crew.join(','));
+    goto('/applications' + (p.size ? '?' + p : ''), { replaceState: true, keepFocus: true, noScroll: true });
+  }
+  const setStream = (v: string | null) => go(v, []);
 
   const cols: GridColumn<Application>[] = [
     { key: 'swci', label: 'SWCI', width: 120 },
@@ -54,7 +66,9 @@
   let attrs = $state<Record<string, any>>({});
   let errs = $state<Record<string, string>>({});
   let busy = $state(false);
-  function startNew() { f = { criticality: 'tier2', lifecycle: 'active' }; attrs = {}; errs = {}; open = true; }
+  function startNew() { f = { criticality: 'tier2', lifecycle: 'active' }; attrs = {}; errs = {}; open = true; loadCrews().catch(() => {}); }
+  const fCrews = $derived(crewOptions(f.stream_id ? Number(f.stream_id) : null));
+  $effect(() => { if (f.crew && !fCrews.some((o) => o.value === f.crew)) f.crew = null; });
   async function create() {
     busy = true; errs = {};
     try {
@@ -90,17 +104,17 @@
 
   const LIST_FIELDS: [string, string, string][] = [
     ['criticality', 'criticality', 'Criticality'], ['lifecycle', 'app_lifecycle', 'Lifecycle'],
-    ['region', 'region', 'Region'], ['business_area', 'business_area', 'Business area'], ['engineering_team', 'engineering_team', 'Engineering team'],
-    ['crew', 'crew', 'Crew']
+    ['region', 'region', 'Region'], ['business_area', 'business_area', 'Business area'], ['engineering_team', 'engineering_team', 'Engineering team']
   ];
 </script>
 
-<div class="page">
+<div class="page dense">
   <div class="page-head">
-    <div><h1>Applications</h1><div class="sub">{items ? `${shown.length}${streamF ? ' of ' + items.length : ''} software components (SWCIs)` : ' '}</div></div>
+    <div><h1>Applications</h1><div class="sub">{items ? `${shown.length}${streamF || crewSel.length ? ' of ' + items.length : ''} software components (SWCIs)` : ' '}</div></div>
     <div class="row">
       <div class="sf"><Select size="sm" value={streamF} clearable placeholder="All streams" label="Stream"
         options={[...teamOptions(), { value: 'none', label: 'No stream' }]} onchange={setStream} /></div>
+      {#if crewOpts.length > 1 || crewSel.length}<FilterMenu label="Crew" selected={crewSel} options={crewOpts} onchange={(v) => go(streamF, v)} />{/if}
       {#if can('application.write')}
         <button class="btn sm" onclick={startAssign} title="Put applications in a stream; their risks can move with them"><Icon name="team" size={14} />Assign to stream</button>
         <button class="btn primary sm" onclick={startNew}><Icon name="plus" size={14} />Register application</button>
@@ -150,6 +164,9 @@
       <div class="field">Application owner<div class="mt"><Select bind:value={f.owner} options={userOptions(f.owner)} remoteSearch={searchPeople} allowCustom clearable placeholder="Choose a person…" /></div></div>
       <div class="field">Stream<div class="mt"><Select bind:value={f.stream_id} options={teamOptions()} clearable placeholder="No stream" invalid={!!errs.stream_id} /></div>
         {#if errs.stream_id}<span class="field-error">{errs.stream_id}</span>{:else}<span class="hint">Risks on this application go to its stream</span>{/if}</div>
+      <div class="field">Crew<div class="mt"><Select bind:value={f.crew} options={fCrews} clearable disabled={!f.stream_id || !fCrews.length} invalid={!!errs.crew}
+        placeholder={!f.stream_id ? 'Choose a stream first' : fCrews.length ? 'No crew' : 'This stream has no crews yet'} /></div>
+        {#if errs.crew}<span class="field-error">{errs.crew}</span>{/if}</div>
       {#each LIST_FIELDS as [col, lk, label]}
         {@const l = valueList(lk)}
         <div class="field">{label}

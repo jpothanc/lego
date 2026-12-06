@@ -14,6 +14,7 @@
   import MailPreview from '$lib/components/MailPreview.svelte';
   import InitiativeData from '$lib/components/InitiativeData.svelte';
   import Icon from '$lib/components/Icon.svelte';
+  import { glide } from '$lib/glide';
   import Kpi from '$lib/components/Kpi.svelte';
   import Modal from '$lib/components/Modal.svelte';
   import Select from '$lib/components/Select.svelte';
@@ -166,7 +167,7 @@
   }
 </script>
 
-<div class="page">
+<div class="page dense">
   <a class="small back" href="/initiatives"><Icon name="arrowLeft" size={13} />Initiatives</a>
 
   {#if error}
@@ -210,7 +211,7 @@
         {:else if ini.status !== 'complete' && ini.complete_blocked_reason}
           <button class="btn sm" disabled title={ini.complete_blocked_reason}>Mark complete</button>
         {/if}
-        {#if ini.status === 'complete' && !isRiskMember()}
+        {#if ini.status === 'complete' && (ini.can_edit ?? !isRiskMember())}
           <button class="btn sm" disabled={busy} onclick={reopen}>Reopen</button>
         {/if}
         {#if canManage && ini.owners?.length}<button class="btn sm" onclick={() => (mailOpen = true)} title="Preview and send the email to the people assigned"><Icon name="message" size={13} />Email assignees</button>{/if}
@@ -222,9 +223,9 @@
       </div>
     </div>
 
-    {#if risksOn()}<div class="tabs">
-      <a href="/initiatives/{id}" class:on={tab === 'data'} data-sveltekit-replacestate data-sveltekit-noscroll>Data</a>
-      <a href="/initiatives/{id}?tab=risks" class:on={tab === 'risks'} data-sveltekit-replacestate data-sveltekit-noscroll>Linked risks <span class="muted">{k.total}</span></a>
+    {#if risksOn()}<div class="tabs" use:glide>
+      <a href="/initiatives/{id}" class:on={tab === 'data'} data-sveltekit-replacestate data-sveltekit-noscroll><Icon name="grid" size={15} />Data</a>
+      <a href="/initiatives/{id}?tab=risks" class:on={tab === 'risks'} data-sveltekit-replacestate data-sveltekit-noscroll><Icon name="shield" size={15} />Linked risks<em>{k.total}</em></a>
     </div>{/if}
 
     {#if tab === 'data' || !risksOn()}
@@ -376,9 +377,6 @@
     background: color-mix(in srgb, var(--accent) 10%, transparent); text-decoration: none;
   }
   .lnk:hover { text-decoration: underline; }
-  .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border-1); margin-bottom: 12px; }
-  .tabs a { padding: 8px 12px; border-bottom: 2px solid transparent; color: var(--text-3); font-size: var(--text-md); font-weight: 500; text-decoration: none; }
-  .tabs a.on { color: var(--text-1); border-bottom-color: var(--accent); }
   .progress { padding: 12px 14px; margin-bottom: 12px; }
   .prog-copy { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; font-size: var(--text-sm); }
   .bar { height: 6px; border-radius: 999px; background: var(--bg-3); overflow: hidden; }

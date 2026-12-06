@@ -28,7 +28,7 @@
     const have = new Set(people.items.map((p) => p.user_id.toLowerCase()));
     const add = Object.entries(x.names ?? {}).filter(([u]) => !have.has(u)).map(([user_id, display_name]) => ({ user_id, display_name }));
     if (add.length) people.items = [...people.items, ...add];
-    d = x; status = x.status === 'verify' ? 'completed' : x.status; due = x.due_date; lead = x.assignee; note = x.note ?? ''; }
+    d = x; status = x.status === 'verify' ? x.reported_status ?? 'completed' : x.status; due = x.due_date; lead = x.assignee; note = x.note ?? ''; }
   async function load() {
     try { take(await api.get<WorkDetail>(`/api/v1/work/items/${id}`)); error = ''; }
     catch (e) { error = (e as Error).message; }
@@ -52,14 +52,20 @@
   }
   const url = $derived(`/api/v1/work/items/${id}`);
   const report = () => act(() => api.post<WorkDetail>(url + '/report', { version: d!.version, status, comment: comment || undefined }),
-    REPORTED.includes(status) && status !== d!.status ? 'Sent to the risk lead for sign-off' : 'Saved');
+    REPORTED.includes(status) && status !== d!.status && status !== d!.reported_status ? (d!.kind === 'item' ? 'Sent to the Risk team to verify' : 'Sent to the risk lead for sign-off') : 'Saved');
+  // The Risk team: chase the SWCI lead (in-app and email); put back to Verify an item closed externally by mistake.
+  let chaseNote = $state('');
+  const chase = () => act(async () => { const r = await api.post<{ done: number[]; failed: { error: string }[]; emailed: string[] }>('/api/v1/work/chase', { items: [d!.id], note: chaseNote || undefined });
+    if (!r.done.length) throw new ApiError(409, 'conflict', r.failed[0]?.error ?? 'Not chased', null, null); chaseNote = ''; return api.get<WorkDetail>(url); }, 'Chased: the SWCI lead is told by email and in Lego');
+  let undoing = $state(false);
+  const undo = () => act(() => api.post<WorkDetail>(url + '/undo-verify', { version: d!.version, reason: comment }), 'Back to Verify');
   const ack = (accept: boolean) => act(() => api.post<WorkDetail>(url + '/ack', { version: d!.version, accept, comment: comment || undefined }),
     accept ? 'Accepted' : 'Sent back to the risk team', !accept);
   const sign = (accept: boolean) => act(() => api.post<WorkDetail>(url + '/sign-off', { version: d!.version, accept, comment: comment || undefined }),
     accept ? (d!.kind === 'item' && d!.status !== 'closed' ? 'Accepted — verify externally' : 'Signed off') : 'Sent back',
     accept && !(d!.kind === 'item' && d!.status !== 'closed'));
   const external = (st: 'open' | 'closed') => act(() => api.post<WorkDetail>(url + '/external', { version: d!.version, status: st, note: comment || undefined }),
-    st === 'closed' ? 'External closed recorded' : 'Sent back — still open externally', st === 'open');
+    st === 'closed' ? 'Closed externally: done' : 'Sent back — still open externally', true);
   const complete = () => act(() => api.post<WorkDetail>(url + '/complete', { version: d!.version, comment: comment || undefined }), 'Marked complete', true);
   const save = () => act(() => api.patch<WorkDetail>(url, { version: d!.version, due_date: due, note, ...(lead && lead !== d!.assignee ? { assignee: lead } : {}) }), 'Saved');
   async function withdraw() {
@@ -69,12 +75,14 @@
   }
   const ACT: Record<string, string> = { assigned: 'prioritised it', status: 'set it to', comment: 'commented', changed: 'changed it', signed_off: 'signed it off',
     accepted: 'accepted it', sent_back: 'sent it back', withdrawn: 'removed it', emailed: 'emailed the SWCI', alerted: 'sent an alert',
-    external_open: 'found it still open externally', external_closed: 'confirmed external closed', completed: 'marked it complete' };
+    external_open: 'found it still open externally', external_closed: 'confirmed external closed', completed: 'marked it complete',
+    chased: 'chased the SWCI lead', verify_undone: 'put it back to Verify', escalated: 'escalated it to the stream leads' };
   // Where it is in its life: item rows also go through the external check.
-  const STEPS = $derived(d?.kind === 'item' && d.status !== 'closed' ? ['Prioritised', 'In progress', 'Sign-off', 'Verify', 'Done'] : ['Prioritised', 'In progress', 'Sign-off', 'Done']);
-  const at = $derived(!d ? 0 : d.state === 'done' ? STEPS.length - 1 : d.status === 'verify' ? 3 : REPORTED.includes(d.status) ? 2 : d.status === 'assigned' ? 0 : 1);
-  const ICON: Record<string, string> = { assigned: 'flag', status: 'refresh', comment: 'message', changed: 'edit', signed_off: 'check', accepted: 'check', sent_back: 'arrowLeft', withdrawn: 'x', emailed: 'mail', alerted: 'bell', external_open: 'alert', external_closed: 'check', completed: 'check' };
-  const TONE: Record<string, string> = { assigned: '#4f6bed', accepted: '#1f8a5b', signed_off: '#1f8a5b', completed: '#1f8a5b', external_closed: '#1f8a5b', sent_back: '#c4501c', external_open: '#c4501c', withdrawn: '#c4501c', alerted: '#a86b00', emailed: '#17739f' };
+  // Initiative rows: the SWCI lead's report goes straight to the Risk team's external check. Risks: a lead signs off.
+  const STEPS = $derived(d?.kind === 'item' ? ['Prioritised', 'In progress', 'Verify', 'Done'] : ['Prioritised', 'In progress', 'Sign-off', 'Done']);
+  const at = $derived(!d ? 0 : d.state === 'done' ? STEPS.length - 1 : d.status === 'verify' || REPORTED.includes(d.status) ? 2 : d.status === 'assigned' ? 0 : 1);
+  const ICON: Record<string, string> = { assigned: 'flag', status: 'refresh', comment: 'message', changed: 'edit', signed_off: 'check', accepted: 'check', sent_back: 'arrowLeft', withdrawn: 'x', emailed: 'mail', alerted: 'bell', external_open: 'alert', external_closed: 'check', completed: 'check', chased: 'bell', verify_undone: 'arrowLeft', escalated: 'alert' };
+  const TONE: Record<string, string> = { assigned: '#4f6bed', accepted: '#1f8a5b', signed_off: '#1f8a5b', completed: '#1f8a5b', external_closed: '#1f8a5b', sent_back: '#c4501c', external_open: '#c4501c', withdrawn: '#c4501c', alerted: '#a86b00', emailed: '#17739f', chased: '#a86b00', verify_undone: '#c4501c', escalated: '#c4501c' };
   const RI: Record<string, string> = { assigned: 'clock', in_progress: 'refresh', blocked: 'alert', completed: 'check', affirmed: 'shield', closed: 'x' };
   const left = $derived(d ? Math.round((Date.parse(d.due_date) - Date.parse(isoIn(0))) / 864e5) : 0);
   const FIELDS = 8, PAST = 4;
@@ -83,7 +91,44 @@
   // Ctrl+Enter sends, where there is one obvious thing to send.
   const canReport = $derived(!!d && !busy && !(status === d.status && !comment.trim()) && !(needsComment(status) && !comment.trim()));
   const key = (e: KeyboardEvent, fn: () => void, ok: boolean) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && ok) { e.preventDefault(); fn(); } };
-  const waiting = $derived(!!d && d.state === 'open' && REPORTED.includes(d.status));
+  const waiting = $derived(!!d && d.state === 'open' && (REPORTED.includes(d.status) || d.status === 'verify'));
+  const who = (u: string) => (u.startsWith('system') ? 'Lego' : personName(u));
+
+  // Comments: talk about the item, apart from its history. @login tells that person.
+  const history = $derived(d ? d.updates.filter((u) => u.action !== 'discussed') : []);
+  const talk = $derived(d ? d.updates.filter((u) => u.action === 'discussed').reverse() : []);
+  let said = $state('');
+  let talkEl = $state<HTMLTextAreaElement | null>(null);
+  let q = $state<string | null>(null);
+  let hi = $state(0);
+  const hits = $derived(q === null || !d ? [] : (d.mentionable ?? []).filter((m) => m.user_id.includes(q!.toLowerCase()) || m.display_name.toLowerCase().includes(q!.toLowerCase())).slice(0, 6));
+  function typed() {
+    const before = talkEl ? said.slice(0, talkEl.selectionStart) : said;
+    const m = /(?:^|\s)@([\w.\-]*)$/.exec(before);
+    q = m ? m[1] : null; hi = 0;
+  }
+  function mention(user: string) {
+    if (!talkEl) return;
+    const at = talkEl.selectionStart, before = said.slice(0, at).replace(/@([\w.\-]*)$/, `@${user} `);
+    said = before + said.slice(at); q = null;
+    requestAnimationFrame(() => { talkEl?.focus(); talkEl?.setSelectionRange(before.length, before.length); });
+  }
+  function talkKey(e: KeyboardEvent) {
+    if (hits.length) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); hi = (hi + (e.key === 'ArrowDown' ? 1 : hits.length - 1)) % hits.length; return; }
+      if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); mention(hits[hi].user_id); return; }
+      if (e.key === 'Escape') { e.stopPropagation(); q = null; return; }
+    }
+    key(e, post, !!said.trim() && !busy);
+  }
+  async function post() {
+    busy = true; errs = {};
+    try { take(await api.post<WorkDetail>(url + '/comments', { body: said })); said = ''; q = null; onchanged(); }
+    catch (e) { if (e instanceof ApiError) { errs = e.fieldErrors; if (!errs.body) toast(e.message, 'error', 5000); } else toast(String(e), 'error'); }
+    finally { busy = false; }
+  }
+  const nameOf = (login: string) => d?.mentionable?.find((m) => m.user_id === login.toLowerCase())?.display_name;
+  const parts = (text: string) => text.split(/((?:^|(?<=\s))@[\w.\-]+)/).filter(Boolean);
 </script>
 
 {#snippet say(placeholder: string, rows = 2, max = 2000, bad = false)}
@@ -121,31 +166,59 @@
           <div class="say" class:bad={!!errs.comment}>{@render say('Comment, needed to send it back')}<div class="act"><span>{#if errs.comment}<em>{errs.comment}</em>{/if}</span><button class="btn sm" disabled={busy} title="It leaves your list until the risk team prioritises it again" onclick={() => ack(false)}>Send back</button><button class="btn sm primary" disabled={busy} onclick={() => ack(true)}><Icon name="check" size={13} />Accept</button></div></div></div>
       {:else if d.can_sign}
         <div class="box"><b class="ask">{personName(d.status_by)} reports this as {WORK[d.status].label.toLowerCase()}</b>
-          {#if d.status !== 'closed' && d.kind === 'item'}<small class="hint">Next you check the external system, then mark it complete</small>{:else if d.kind === 'risk'}<small class="hint">This closes the priority only. The risk keeps its own lifecycle, evidence and approvals</small>{/if}
+          {#if d.status !== 'closed' && d.kind === 'item'}<small class="hint">Next the Risk team checks the external system and closes it there</small>{:else if d.kind === 'risk'}<small class="hint">This closes the priority only. The risk keeps its own lifecycle, evidence and approvals</small>{/if}
           <div class="say" class:bad={!!errs.comment}>{@render say('Comment, needed to send it back')}<div class="act"><span>{#if errs.comment}<em>{errs.comment}</em>{/if}</span><button class="btn sm" disabled={busy} onclick={() => sign(false)}>Send back</button><button class="btn sm primary" disabled={busy} onclick={() => sign(true)}><Icon name="check" size={13} />{d.kind === 'item' && d.status !== 'closed' ? 'Sign off to verify' : 'Sign off'}</button></div></div></div>
       {:else if d.can_verify}
-        <div class="box"><b class="ask">{d.external_status === 'closed' ? 'Closed in the external system. Mark it complete' : 'Is it closed in the external system?'}</b>
-          <small class="hint">{d.external_status === 'closed' ? 'Or set External open if that was wrong' : 'Open sends it back to the SWCI lead. Closed lets you mark it complete'}</small>
-          <div class="say" class:bad={!!errs.note || !!errs.comment}>{@render say(d.external_status === 'closed' ? 'Note or ticket (optional)' : 'Note or ticket, needed if still open', 2, 1000)}<div class="act"><span>{#if errs.note || errs.comment}<em>{errs.note || errs.comment}</em>{/if}</span><button class="btn sm" disabled={busy} onclick={() => external('open')}>External open</button><button class="btn sm" disabled={busy} onclick={() => external('closed')}>External closed</button><button class="btn sm primary" disabled={busy || !d.can_complete} onclick={complete}><Icon name="check" size={13} />Mark complete</button></div></div></div>
+        <div class="box"><b class="ask">{d.can_complete ? 'Recorded as closed externally. Mark it complete' : 'Is it closed in the external system?'}</b>
+          <small class="hint">{d.can_complete ? 'Recorded before closing became one step' : 'Closed there: the item is done. Still open: it goes back to the SWCI lead with your reason'}</small>
+          <div class="say" class:bad={!!errs.note || !!errs.comment}>{@render say('Ticket or note (needed if still open)', 2, 1000)}<div class="act"><span>{#if errs.note || errs.comment}<em>{errs.note || errs.comment}</em>{/if}</span><button class="btn sm" disabled={busy} onclick={() => external('open')}>Still open externally</button>{#if d.can_complete}<button class="btn sm primary" disabled={busy} onclick={complete}><Icon name="check" size={13} />Mark complete</button>{:else}<button class="btn sm primary" disabled={busy} onclick={() => external('closed')}><Icon name="check" size={13} />Close externally</button>{/if}</div></div></div>
       {:else if d.can_report}
         <div class="box">
-          {#if waiting}<small class="hint">Waiting for a risk lead to sign off.{d.can_manage ? ' You reported it, so another lead has to.' : ''} You can still change it</small>{/if}
+          {#if waiting}<small class="hint">{d.status === 'verify' ? 'With the Risk team to verify in the external system. You can still change it until they do' : `Waiting for a risk lead to sign off.${d.can_manage ? ' You reported it, so another lead has to.' : ''} You can still change it`}</small>{/if}
           <div class="fchips" role="radiogroup" aria-label="Status">{#each Object.entries(REPORT) as [k, x]}<button type="button" role="radio" aria-checked={status === k} class:on={status === k} style="--c:{x.color}" title={k === 'closed' ? 'Closed, not needed' : undefined} onclick={() => { status = k; errs = {}; }}>{k === 'closed' ? 'Not needed' : x.label}</button>{/each}</div>
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div class="say" class:bad={!!errs.comment} onkeydown={(e) => key(e, report, canReport)}>{@render say(status === 'completed' ? 'What was done (optional)' : status === 'affirmed' ? 'Note for the reviewer (optional)' : status === 'blocked' ? 'What is blocking it? (required)' : status === 'closed' ? 'Why is it not needed? (required)' : 'Add a note (optional)')}<div class="act"><span>{#if errs.comment}<em>{errs.comment}</em>{:else if needsComment(status) && !comment.trim()}Say why to continue{:else if canReport}Ctrl+Enter{/if}</span><button class="btn sm primary" disabled={!canReport} onclick={report}>{busy ? 'Saving…' : REPORTED.includes(status) && status !== d.status ? status === 'affirmed' ? 'Affirm and send' : 'Send for sign-off' : status === d.status ? 'Add note' : 'Save'}</button></div></div>
         </div>
       {/if}
 
+      {#if d.can_undo_verify}
+        <div class="box"><b class="ask">Closed externally{d.external_checked_by ? ` by ${personName(d.external_checked_by)}` : ''}{d.external_checked_at ? `, ${ago(d.external_checked_at)}` : ''}</b>
+          {#if d.external_note}<small class="hint">“{d.external_note}”</small>{/if}
+          {#if undoing}<div class="say" class:bad={!!errs.reason}>{@render say('Why is it not verified? (required)', 2, 1000)}<div class="act"><span>{#if errs.reason}<em>{errs.reason}</em>{/if}</span><button class="btn sm" onclick={() => (undoing = false)}>Cancel</button><button class="btn sm primary" disabled={busy || !comment.trim()} onclick={undo}><Icon name="arrowLeft" size={13} />Back to Verify</button></div></div>
+          {:else}<div class="act"><span></span><button class="btn sm" onclick={() => (undoing = true)} title="Closed by mistake: it goes back to the Verify queue, with your reason on record">Not verified? Put it back</button></div>{/if}
+        </div>
+      {/if}
+      {#if d.can_chase}
+        <div class="chase"><Icon name="bell" size={14} /><span>{d.chased ? `Chased ${d.chased === 1 ? 'once' : `${d.chased} times`}${d.chased_at ? `, last ${ago(d.chased_at)}` : ''}` : 'Not chased yet'}</span>
+          <input bind:value={chaseNote} maxlength="1000" placeholder="Note with the chase (optional)" aria-label="Note with the chase" />
+          <button class="btn sm" disabled={busy} onclick={chase} title="Email the SWCI lead and tell them in Lego; kept in the history and on the SWCI's scorecard">Chase</button></div>
+      {/if}
       {#if d.subject}
         {#if d.subject.description}<p class="desc">{d.subject.description}</p>{/if}
         {#if d.subject.fields.length}<dl>{#each allFields ? d.subject.fields : d.subject.fields.slice(0, FIELDS) as x}<div title="{x.label}: {x.value}"><dt>{x.label}</dt><dd>{x.value}</dd></div>{/each}</dl>
           {#if d.subject.fields.length > FIELDS}<button class="lk more" onclick={() => (allFields = !allFields)}>{allFields ? 'Show fewer' : `All ${d.subject.fields.length} fields`}</button>{/if}{/if}
       {:else}<p class="muted small">This item is no longer on {d.application.swci} (moved, archived or deleted), so its details aren't shown.</p>{/if}
+
+      <section class="talk">
+        <h4>Comments<small>{talk.length || ''}</small></h4>
+        {#each talk as u, i (i)}
+          <div class="cm"><span class="av">{who(u.actor).slice(0, 1).toUpperCase()}</span>
+            <div><span><b>{who(u.actor)}</b> <small title={fmtDateTime(u.at)}>{ago(u.at)}</small></span>
+              <p>{#each parts(u.comment ?? '') as x}{#if x.startsWith('@') && nameOf(x.slice(1).replace(/[.\-]+$/, ''))}<span class="at" title={x}>@{nameOf(x.slice(1).replace(/[.\-]+$/, ''))}</span>{:else}{x}{/if}{/each}</p></div></div>
+        {/each}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="say talkbox" class:bad={!!errs.body}>
+          <textarea bind:this={talkEl} bind:value={said} rows="1" maxlength="2000" placeholder="Write a comment… type @ to mention someone" aria-label="Comment"
+            oninput={typed} onclick={typed} onkeydown={talkKey} onblur={() => setTimeout(() => (q = null), 150)}></textarea>
+          {#if hits.length}<ul class="mn" role="listbox" aria-label="People to mention">{#each hits as m, i (m.user_id)}<li role="option" aria-selected={i === hi}><button type="button" class:on={i === hi} onmousedown={(e) => { e.preventDefault(); mention(m.user_id); }}><b>{m.display_name}</b><small>@{m.user_id}</small></button></li>{/each}</ul>{/if}
+          <div class="act"><span>{#if errs.body}<em>{errs.body}</em>{:else}They hear about it in Lego{said.trim() ? ' · Ctrl+Enter' : ''}{/if}</span><button class="btn sm primary" disabled={busy || !said.trim()} onclick={post}><Icon name="message" size={13} />Comment</button></div>
+        </div>
+      </section>
     </div>
-    <aside><h4>History<small>{d.updates.length}</small></h4>
-      <ol class="hist">{#each allPast ? d.updates : d.updates.slice(0, PAST) as u}<li style="--c:{u.action === 'status' && u.status ? WORK[u.status]?.color : TONE[u.action] ?? '#64748b'}"><i><Icon name={u.action === 'status' && u.status ? RI[u.status] ?? 'refresh' : ICON[u.action] ?? 'edit'} size={11} /></i>
-        <div><span><b>{personName(u.actor)}</b> {ACT[u.action] ?? u.action}{#if u.action === 'status' && u.status}&nbsp;<b>{WORK[u.status]?.label}</b>{/if}</span> <small title={fmtDateTime(u.at)}>{ago(u.at)}</small>{#if u.comment}<p>{u.comment}</p>{/if}</div></li>{/each}</ol>
-      {#if d.updates.length > PAST}<button class="lk more" onclick={() => (allPast = !allPast)}>{allPast ? 'Show fewer' : `${d.updates.length - PAST} earlier`}</button>{/if}</aside>
+    <aside><h4>History<small>{history.length}</small></h4>
+      <ol class="hist">{#each allPast ? history : history.slice(0, PAST) as u}<li style="--c:{u.action === 'status' && u.status ? WORK[u.status]?.color : TONE[u.action] ?? '#64748b'}"><i><Icon name={u.action === 'status' && u.status ? RI[u.status] ?? 'refresh' : ICON[u.action] ?? 'edit'} size={11} /></i>
+        <div><span><b>{who(u.actor)}</b> {ACT[u.action] ?? u.action}{#if u.action === 'status' && u.status}&nbsp;<b>{WORK[u.status]?.label}</b>{/if}</span> <small title={fmtDateTime(u.at)}>{ago(u.at)}</small>{#if u.comment}<p>{u.comment}</p>{/if}</div></li>{/each}</ol>
+      {#if history.length > PAST}<button class="lk more" onclick={() => (allPast = !allPast)}>{allPast ? 'Show fewer' : `${history.length - PAST} earlier`}</button>{/if}</aside>
     </div>
   {/if}
 </Modal>
@@ -161,4 +234,11 @@
   aside { min-width: 0; } h4 { display: flex; gap: 7px; margin: 0 0 9px; font-size: 13px; font-weight: 650; } h4 small { color: var(--text-4); font-weight: 500; font-size: inherit; } .hist { list-style: none; margin: 0; padding: 0; max-height: 360px; overflow: auto; } .hist li { position: relative; display: flex; gap: 9px; padding-bottom: 11px; font-size: var(--text-md); } .hist li:not(:last-child)::before { content: ''; position: absolute; top: 23px; bottom: 1px; left: 9.5px; width: 1px; background: var(--line-soft); } .hist i { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; color: color-mix(in srgb, var(--c) 80%, var(--text-1)); background: color-mix(in srgb, var(--c) 15%, transparent); } .hist div { min-width: 0; padding-top: 1px; line-height: 1.4; } .hist b { font-weight: 620; } .hist small { color: var(--text-4); font-size: var(--text-sm); white-space: nowrap; } .hist p { margin: 2px 0 0; color: var(--text-3); white-space: pre-wrap; overflow-wrap: anywhere; }
   @media (max-width: 760px) { .top { flex-wrap: wrap; } h3 { flex-basis: 100%; } .top .lk { margin-left: -10px; } .cols { grid-template-columns: minmax(0, 1fr); gap: 18px; } .steps span { font-size: 10px; } .box.two { grid-template-columns: minmax(0, 1fr); } }
   @media (prefers-reduced-motion: reduce) { .steps i, .say { transition: none; } }
+  .talk { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid var(--line-soft); } .talk h4 { margin: 0; }
+  .cm { display: flex; gap: 9px; font-size: var(--text-md); } .cm .av { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--sel); color: var(--sel-fg); font-size: 11px; font-weight: 700; }
+  .cm div { min-width: 0; line-height: 1.4; } .cm b { font-weight: 620; } .cm small { color: var(--text-4); font-size: var(--text-sm); } .cm p { margin: 2px 0 0; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .at { padding: 0 3px; border-radius: 4px; background: color-mix(in srgb, var(--mark) 12%, transparent); color: var(--mark); font-weight: 600; }
+  .talkbox { position: relative; } .mn { position: absolute; left: 8px; bottom: calc(100% - 6px); z-index: 5; min-width: 220px; margin: 0; padding: 4px; list-style: none; border: 1px solid var(--border-1); border-radius: 10px; background: var(--bg-1); box-shadow: 0 8px 24px rgba(0, 0, 0, .14); }
+  .mn button { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: 7px; background: none; color: var(--text-1); font: inherit; font-size: var(--text-md); text-align: left; cursor: pointer; } .mn button.on, .mn button:hover { background: var(--wash-2); } .mn small { color: var(--text-4); font-size: var(--text-sm); }
+  .chase { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 8px 10px; border-radius: 12px; background: var(--wash-2); color: var(--text-2); font-size: var(--text-md); flex-wrap: wrap; } .chase :global(svg) { color: #a86b00; } .chase input { flex: 1 1 200px; min-width: 0; height: 28px; }
 </style>

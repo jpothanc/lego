@@ -17,10 +17,13 @@ export interface Initiative extends InitiativeRef {
   note: string | null; links?: InitiativeLink[];
   priority_label: string; target_date: string | null; active: boolean; sort_order: number;
   status: 'active' | 'complete'; owners: { user_id: string; display_name: string }[];
-  owner: string | null; owner_name?: string | null; mine?: boolean; stream_id?: number | null; can_manage?: boolean;
+  owner: string | null; owner_name?: string | null; mine?: boolean; stream_id?: number | null; can_manage?: boolean; can_edit?: boolean;
   can_complete?: boolean; complete_blocked_reason?: string | null;
   rows?: { total: number; unprioritised: number; not_started: number; in_progress: number; blocked: number; signoff: number; verify?: number; done: number };
   open_count: number; overdue_count: number; total_count: number;
+  /** Board card facts: rows with a SWCI, distinct SWCIs, rows without one, crews, open rows past due, next due, last row change. */
+  facts?: { swci_rows: number; swcis: number; no_swci: number; crews: number; overdue: number; next_due: string | null; last_activity: string | null };
+  created_at?: string | null; created_by?: string | null;
   archived_at?: string | null; archived_by?: string | null;
   updated_at?: string; updated_by?: string; version: number;
   risks?: InitiativeRisk[];
@@ -48,10 +51,15 @@ export interface Meta {
 }
 export interface Me { user_id: string; display_name: string; roles: string[]; role: string | null; permissions: string[];
   streams?: { id: number; name: string; color: string | null }[]; stream?: number | null; sees_all_streams?: boolean;
-  features: { risks: boolean }; leads_stream: boolean; leads_swci: boolean; can_rank?: boolean; mail?: { on: boolean; initiative: boolean; work: boolean };
+  features: { risks: boolean }; leads_stream: boolean; leads_swci: boolean; can_rank?: boolean; can_report?: boolean; mail?: { on: boolean; initiative: boolean; work: boolean };
   /** People to try Lego as; null unless the server runs with dev sign-in. */
-  view_as: { user_id: string; display_name: string; role: string; is_default: boolean; streams?: string[] }[] | null }
-export interface AppUser { id: number; user_id: string; display_name: string; email: string | null; role: 'admin' | 'user' | 'swci_lead' | 'risk_member'; active: boolean; streams?: { id: number; name: string; color: string | null; role: string }[]; last_seen_at: string | null; created_at: string; created_by: string; updated_at: string; updated_by: string; version: number }
+  view_as: { user_id: string; display_name: string; role: string; is_default: boolean; streams?: string[] }[] | null;
+  /** The caller's own crews; sees_crews: any crew they may look at (theirs or their streams'). */
+  crews?: { id: number; name: string; stream_id: number; role: 'crew_lead' | 'member' }[]; sees_crews?: boolean;
+  /** Password sign-in is on: show Sign out and Change password. */
+  signed_in_with_password?: boolean; support?: string; can_act_as?: string[]; admin_of?: number[]; viewed_by?: string | null }
+export interface AppUser { id: number; user_id: string; display_name: string; email: string | null; role: 'admin' | 'user' | 'swci_lead' | 'risk_member' | 'crew'; extra_roles?: ('admin' | 'risk_member')[]; active: boolean;
+  login_name: string | null; password_set: boolean; password_set_at: string | null; locked: boolean; streams?: { id: number; name: string; color: string | null; role: string; admin?: boolean }[]; crews?: { id: number; name: string; color: string | null; role: 'crew_lead' | 'member'; stream_id: number }[]; last_seen_at: string | null; created_at: string; created_by: string; updated_at: string; updated_by: string; version: number }
 
 export interface AppRef { id: number; swci: string; name: string; owner: string | null; is_primary: boolean }
 export interface Risk {
@@ -84,7 +92,7 @@ export interface Page<T> { items: T[]; total: number; page: number; page_size: n
 export interface Application {
   id: number; swci: string; name: string; description: string | null; owner: string | null;
   engineering_team: string | null; business_area: string | null; region: string | null;
-  criticality: string | null; lifecycle: string; stream_id?: number | null; crew?: string | null; attributes: Record<string, any>; version: number;
+  criticality: string | null; lifecycle: string; stream_id?: number | null; crew_id?: number | null; crew?: string | null; attributes: Record<string, any>; version: number;
   created_at: string; updated_at: string; updated_by: string;
   open_risks?: number; overdue_risks?: number; high_risks?: number; total_risks?: number; can_edit?: boolean;
 }
@@ -135,5 +143,5 @@ export interface ValueListItem { id: number; value: string; label: string; color
 export interface ValueList { key: string; label: string; description: string | null; strict: boolean; system: boolean; items: ValueListItem[] }
 
 export interface TeamRef { id: number; code: string; name: string; color: string | null; active?: boolean }
-export interface TeamMember { user_id: string; display_name: string; role: 'member' | 'risk_lead' | 'stream_lead'; level?: string | null }
+export interface TeamMember { user_id: string; display_name: string; role: 'member' | 'risk_lead' | 'stream_lead'; admin?: boolean; level?: string | null }
 export interface Team extends TeamRef { description: string | null; email: string | null; active: boolean; members: TeamMember[]; risk_count: number; swci_count?: number; initiative_count?: number; version: number }

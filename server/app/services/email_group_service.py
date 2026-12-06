@@ -42,8 +42,10 @@ class EmailGroupService:
     def __init__(self, db: Database):
         self.db = db
 
-    def list(self, p: Principal) -> list[dict]:
-        p.require("admin.meta")
+    def list(self, p: Principal, *, readers: bool = False) -> list[dict]:
+        # readers: risk leads and Risk team picking a group when they send a report. They cannot edit groups.
+        if not readers:
+            p.require("admin.meta")
         with self.db.read() as conn:
             groups = list(conn.execute(select(email_group).order_by(
                 email_group.c.name, email_group.c.id)).mappings())

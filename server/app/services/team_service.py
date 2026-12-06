@@ -16,6 +16,7 @@ from app.core.context import utcnow
 from app.core.errors import Conflict, Forbidden, NotFound, ValidationFailed, field_error
 from app.db.engine import Database
 from app.db.tables import app_user, application, initiative, risk, team, team_member
+from app.security import roles as levels
 from app.security.principal import Principal
 from app.services import audit, streams
 from app.services.meta_service import invalidate_lookups
@@ -23,8 +24,9 @@ from app.services.meta_service import invalidate_lookups
 CODE_RE = re.compile(r"^[a-z0-9][a-z0-9_\-]{1,59}$")
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-STREAM_ROLES = ("stream_lead", "risk_lead", "member")
-ROLE_LABELS = {"stream_lead": "Stream lead", "risk_lead": "Risk lead", "member": "Member"}
+# stream_admin is stored as role stream_lead + team_member.stream_admin, so every stream-lead power carries over.
+STREAM_ROLES = ("stream_admin", "stream_lead", "risk_lead", "member")
+ROLE_LABELS = {"stream_admin": "Stream admin", "stream_lead": "Stream lead", "risk_lead": "Risk lead", "member": "Member"}
 
 
 
@@ -46,13 +48,13 @@ class TeamService:
         members: dict[int, list] = {t["id"]: [] for t in teams}
         if teams:
             rows = conn.execute(
-                select(team_member.c.team_id, team_member.c.user_id, team_member.c.role, app_user.c.display_name, app_user.c.role.label("level"))
+                select(team_member.c.team_id, team_member.c.user_id, team_member.c.role, team_member.c.stream_admin, app_user.c.display_name, app_user.c.role.label("level"))
                 .select_from(team_member.outerjoin(app_user, func.lower(app_user.c.user_id) == func.lower(team_member.c.user_id)))
                 .where(team_member.c.team_id.in_(list(members)))
-                .order_by(case((team_member.c.role == "stream_lead", 0), (team_member.c.role == "risk_lead", 1), else_=2),
+                .order_by(case((team_member.c.stream_admin == True, 0), (team_member.c.role == "stream_lead", 1), (team_member.c.role == "risk_lead", 2), else_=3),  # noqa: E712
                           app_user.c.display_name)).mappings()
             for m in rows:
-                members[m["team_id"]].append({"user_id": m["user_id"], "role": m["role"],
+                members[m["team_id"]].append({"user_id": m["user_id"], "role": m["role"], "admin": bool(m["stream_admin"]),
                                               "display_name": m["display_name"] or m["user_id"], "level": m["level"]})
         counts = dict(conn.execute(select(risk.c.assigned_team_id, func.count()).where(
             risk.c.assigned_team_id.isnot(None), risk.c.archived_at.is_(None))
@@ -175,18 +177,23 @@ class TeamService:
 
     @staticmethod
     def _role_of(conn, tid: int, uid: str) -> str | None:
-        r = conn.execute(select(team_member.c.role).where(
+        """Their role in the stream; a stream lead with the admin flag reads as stream_admin."""
+        r = conn.execute(select(team_member.c.role, team_member.c.stream_admin).where(
             team_member.c.team_id == tid, func.lower(team_member.c.user_id) == (uid or "").lower())).first()
-        return r[0] if r else None
+        return None if not r else "stream_admin" if r[1] else r[0]
 
     def _check_manage(self, conn, p: Principal, tid: int, new_role: str | None, existing: str | None) -> None:
-        """Admins manage everything. A stream lead adds/removes members and risk
-        leads in their stream; a risk lead adds/removes members. Nobody but an
-        admin sets or removes a stream lead."""
+        """Admins manage everything. A stream admin manages everyone in their stream, stream leads
+        included, but not other stream admins. A stream lead adds/removes members and risk
+        leads; a risk lead adds/removes members."""
         if p.can("admin.users"):
             return
         mine = self._role_of(conn, tid, p.user_id)
         touching = {r for r in (new_role, existing) if r}
+        if "stream_admin" in touching:
+            raise Forbidden("Only an admin can appoint or change a stream admin.")
+        if mine == "stream_admin":
+            return
         if mine == "stream_lead" and "stream_lead" not in touching:
             return
         if mine == "risk_lead" and touching <= {"member"}:
@@ -202,7 +209,7 @@ class TeamService:
         if not uid:
             raise ValidationFailed("Choose a person.", [field_error("user_id", "is required")])
         if role not in STREAM_ROLES:
-            raise ValidationFailed("Invalid role.", [field_error("role", "stream_lead, risk_lead or member")])
+            raise ValidationFailed("Invalid role.", [field_error("role", "stream_admin, stream_lead, risk_lead or member")])
         existing = self._role_of(conn, tid, uid)
         self._check_manage(conn, p, tid, role, existing)
         if not conn.execute(select(app_user.c.id).where(func.lower(app_user.c.user_id) == uid)).first():
@@ -220,19 +227,22 @@ class TeamService:
             audit.write(conn, actor=p.user_id, entity_type="user", entity_id=uid, action="created",
                         changes=[{"field": "role", "old": None, "new": "user"},
                                  {"field": "stream", "old": None, "new": tid}], reason="Added to a stream")
-        if conn.execute(select(app_user.c.role).where(func.lower(app_user.c.user_id) == uid)).scalar() == "swci_lead":
+        who = conn.execute(select(app_user.c.role, app_user.c.extra_roles).where(func.lower(app_user.c.user_id) == uid)).mappings().first()
+        held = set(levels.of(who))
+        if held == {"swci_lead"}:
             raise ValidationFailed("That person is a SWCI lead.", [field_error(
-                "user_id", "SWCI leads only see their assigned work. Give them the User access level first")])
-        if role != "member" and conn.execute(select(app_user.c.role).where(func.lower(app_user.c.user_id) == uid)).scalar() == "risk_member":
+                "user_id", "SWCI leads only see their assigned work. Give them the User access level, or Risk team on top, first")])
+        if role != "member" and held & {"risk_member", "crew"}:
             raise ValidationFailed("That person is risk team.", [field_error(
                 "role", "Risk team people are members of a stream. Give them the User access level to make them a lead")])
         if existing == role:
             return
+        stored = {"role": "stream_lead" if role == "stream_admin" else role, "stream_admin": role == "stream_admin"}
         if existing:
             conn.execute(update(team_member).where(team_member.c.team_id == tid,
-                                                   func.lower(team_member.c.user_id) == uid).values(role=role))
+                                                   func.lower(team_member.c.user_id) == uid).values(**stored))
         else:
-            conn.execute(insert(team_member).values(team_id=tid, user_id=uid, role=role, added_at=utcnow(), added_by=p.user_id))
+            conn.execute(insert(team_member).values(team_id=tid, user_id=uid, **stored, added_at=utcnow(), added_by=p.user_id))
         if audit_it:
             audit.write(conn, actor=p.user_id, entity_type="team", entity_id=tid,
                         action="member_role_changed" if existing else "member_added",
@@ -355,10 +365,11 @@ class TeamService:
                 *conds, is_open, in_team, or_(risk.c.remediation_owner.is_(None), risk.c.remediation_owner == ""))).scalar()
             t["members"] = members
             my_role = self._role_of(conn, tid, p.user_id)
-            apps = [dict(r) for r in conn.execute(select(application.c.id, application.c.swci, application.c.name)
+            apps = [dict(r) for r in conn.execute(select(application.c.id, application.c.swci, application.c.name, application.c.crew_id)
                                                   .where(application.c.stream_id == tid).order_by(application.c.swci)).mappings()]
             return {"team": t, "outside_owners": outside[:10], "unassigned": int(unassigned or 0),
                     "is_member": p.user_id.lower() in member_ids, "my_role": my_role, "applications": apps,
-                    "can_manage": p.can("admin.users") or my_role in ("stream_lead", "risk_lead"),
-                    "can_set_risk_lead": p.can("admin.users") or my_role == "stream_lead",
-                    "can_set_stream_lead": p.can("admin.users")}
+                    "can_manage": p.can("admin.users") or my_role in ("stream_admin", "stream_lead", "risk_lead"),
+                    "can_set_risk_lead": p.can("admin.users") or my_role in ("stream_admin", "stream_lead"),
+                    "can_set_stream_lead": p.can("admin.users") or my_role == "stream_admin",
+                    "can_set_stream_admin": p.can("admin.users")}

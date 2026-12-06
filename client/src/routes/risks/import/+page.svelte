@@ -126,7 +126,7 @@
   const LABEL: Record<Action, string> = { create: 'New', update: 'Update', duplicate: 'Duplicate', unchanged: 'No change', error: 'Error' };
 </script>
 
-<div class="page">
+<div class="page dense">
   <div class="page-head">
     <div>
       <a class="small back" href="/risks"><Icon name="arrowLeft" size={13} />Risk Explorer</a>
@@ -257,7 +257,7 @@
 
 <style>
   .back { display: inline-flex; align-items: center; gap: 4px; color: var(--text-3); margin-bottom: 6px; }
-  .steps { display: flex; gap: 22px; list-style: none; padding: 0; margin: 0 0 14px; font-size: var(--text-md); color: var(--text-4); }
+  .steps { display: flex; gap: 18px; list-style: none; padding: 0; margin: 0 0 10px; font-size: var(--text-md); color: var(--text-4); }
   .steps li { display: flex; align-items: center; gap: 7px; }
   .steps span { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--border-3); font-size: var(--text-xs); font-weight: 700; }
   .steps li.on { color: var(--text-1); font-weight: 600; }
@@ -265,7 +265,7 @@
   .steps li.done span { background: var(--mark); border-color: var(--mark); color: var(--mark-fg); }
   .banner { display: flex; align-items: center; gap: 8px; padding: 10px 12px; margin-bottom: 12px; border-radius: var(--radius-md); background: var(--error-soft); color: var(--error); font-size: var(--text-md); }
   .up-grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 12px; margin-bottom: 14px; }
-  .drop { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 240px; padding: 24px; text-align: center; cursor: pointer; border: 2px dashed var(--border-2); color: var(--text-2); }
+  .drop { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 160px; padding: 16px; text-align: center; cursor: pointer; border: 2px dashed var(--border-2); color: var(--text-2); }
   .drop:hover, .drop.drag { border-color: var(--accent); background: var(--accent-soft); }
   .drop.busy { opacity: 0.7; pointer-events: none; }
   .drop .hint { max-width: 460px; margin-top: 6px; }
@@ -290,7 +290,7 @@
   .a-error { background: var(--error-soft); color: var(--error); }
   .err { color: var(--error); }
   .actions { display: flex; align-items: center; gap: 10px; margin-top: 12px; position: sticky; bottom: 0; padding: 10px 0; background: linear-gradient(transparent, var(--bg-0) 35%); }
-  .donecard { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 28px; text-align: center; margin-bottom: 14px; }
+  .donecard { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 18px; text-align: center; margin-bottom: 10px; }
   .donecard :global(svg) { color: var(--success); }
   .keys { display: flex; flex-wrap: wrap; gap: 5px; justify-content: center; max-width: 720px; margin: 6px 0 10px; }
   .hist { margin-top: 4px; }

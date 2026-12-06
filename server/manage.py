@@ -156,6 +156,25 @@ def cmd_add_admin(args) -> int:
     return 0
 
 
+def cmd_reset_password(args) -> int:
+    """Clear someone's password (by login name or user id): they choose a new one at their next sign-in."""
+    from sqlalchemy import delete, func, or_, select, update
+    from app.db.tables import app_user, user_session
+    from app.services import audit
+    _, db = _env()
+    who = args.login.strip().lower()
+    with db.begin() as conn:
+        row = conn.execute(select(app_user).where(or_(app_user.c.login_name == who, func.lower(app_user.c.user_id) == who))).mappings().first()
+        if not row:
+            print("Nobody has the login %s" % args.login)
+            return 1
+        conn.execute(update(app_user).where(app_user.c.id == row["id"]).values(password_hash=None, password_set_at=None, failed_logins=0, locked_until=None))
+        conn.execute(delete(user_session).where(user_session.c.user_id == row["user_id"].lower()))
+        audit.write(conn, actor="system:cli", entity_type="user", entity_id=row["user_id"], action="password_reset", reason="manage.py reset-password")
+    print("%s (%s) chooses a new password at their next sign-in." % (row["login_name"] or row["user_id"], row["display_name"]))
+    return 0
+
+
 def cmd_seed_initiatives(_args) -> int:
     from app.core.settings import get_settings
     from app.db.engine import Database
@@ -282,6 +301,9 @@ def main(argv=None) -> int:
     ad.add_argument("--name")
     ad.add_argument("--email")
     ad.set_defaults(fn=cmd_add_admin)
+    rpw = sub.add_parser("reset-password", help="Clear someone's password; they choose a new one at their next sign-in")
+    rpw.add_argument("login", help="Login name or user id")
+    rpw.set_defaults(fn=cmd_reset_password)
     sub.add_parser("snapshot").set_defaults(fn=cmd_snapshot)
     sub.add_parser("expire-acceptances").set_defaults(fn=cmd_expire)
     wr = sub.add_parser("work-reminders", help="Email reminders for prioritised work")

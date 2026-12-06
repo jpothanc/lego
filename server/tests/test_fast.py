@@ -32,7 +32,7 @@ def test_unchanged_is_a_304_and_only_for_the_one_who_has_it(w, kept, path):  # n
 
 @pytest.mark.parametrize("path", LISTS)
 def test_every_write_is_seen_at_once(w, kept, path):  # noqa: F811
-    """Prioritise, accept, report, send back, reorder, withdraw: the next read always has it."""
+    """Prioritise, accept, report, verify, undo, chase, reorder, withdraw: the next read always has it."""
     c, h, u = w["c"], who("a", "lead"), "/api/v1" + path
 
     def fresh():
@@ -51,9 +51,9 @@ def test_every_write_is_seen_at_once(w, kept, path):  # noqa: F811
                  lambda: c.post(I + "/ack", headers=sw, json={"version": 1, "accept": True}),
                  lambda: c.post(I + "/report", headers=sw, json={"version": 2, "status": "in_progress", "comment": "Half way"}),
                  lambda: c.post(I + "/report", headers=sw, json={"version": 3, "status": "completed"}),
-                 lambda: c.post(I + "/sign-off", headers=h, json={"version": 4, "accept": True}),
-                 lambda: c.post(I + "/external", headers=h, json={"version": 5, "status": "closed"}),
-                 lambda: c.post(I + "/complete", headers=h, json={"version": 6}),
+                 lambda: c.post(I + "/external", headers=h, json={"version": 4, "status": "closed"}),     # reported: straight to Verify
+                 lambda: c.post(I + "/undo-verify", headers=h, json={"version": 5, "reason": "Closed by mistake"}),
+                 lambda: c.post("/api/v1/work/chase", headers=h, json={"items": [new], "note": "Any news?"}),
                  lambda: c.patch("/api/v1/work/items/%d" % new, headers=h, json={"version": 1, "due_date": LATER}),
                  lambda: c.post("/api/v1/work/items/%d/withdraw" % new, headers=h, json={"version": 2}),
                  lambda: c.patch("/api/v1/initiatives/%d" % w["a"]["ini"], headers=h, json={"version": 1, "name": "ALFA renamed"}),

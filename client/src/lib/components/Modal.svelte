@@ -3,9 +3,15 @@
   import Icon from './Icon.svelte';
   import { pushEscape } from '$lib/escape';
   import { portal } from '$lib/portal';
+  import { track } from '$lib/usage.svelte';
+  import { untrack } from 'svelte';
 
-  let { title, onclose, width = 520, zIndex = 50, children, footer }:
-    { title: string; onclose: () => void; width?: number; zIndex?: number; children: Snippet; footer?: Snippet } = $props();
+  let { title, onclose, width = 520, zIndex = 50, children, footer, feature }:
+    { title: string; onclose: () => void; width?: number; zIndex?: number; children: Snippet; footer?: Snippet;
+      /** The name it counts under in Administration > Usage, when the title holds names (defaults to the title). */
+      feature?: string } = $props();
+  // Administration > Usage: each dialog opened counts once.
+  $effect(() => { untrack(() => track('Dialog', feature ?? title.split(' · ')[0])); });
 
   let dialogEl: HTMLDivElement | undefined = $state();
 

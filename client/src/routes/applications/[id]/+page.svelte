@@ -20,6 +20,7 @@
   import { toast } from '$lib/toast.svelte';
   import { openQuickAdd, quick } from '$lib/quickadd.svelte';
   import { can } from '$lib/session.svelte';
+  import { crewOptions, loadCrews } from '$lib/crews.svelte';
   import type { Application, Page, Risk, Summary } from '$lib/types';
 
   interface Overview {
@@ -92,12 +93,15 @@
   let f = $state<Record<string, any>>({});
   let attrs = $state<Record<string, any>>({});
   let errs = $state<Record<string, string>>({});
+  const fCrews = $derived(crewOptions(f.stream_id ? Number(f.stream_id) : null, f.stream_id && Number(f.stream_id) === app?.stream_id ? app?.crew : null));
+  // A crew is part of a stream: in another stream the crew no longer applies.
+  $effect(() => { if (editing && f.crew && !fCrews.some((o) => o.value === f.crew)) f.crew = null; });
   function startEdit() {
     if (!app) return;
     f = { name: app.name, owner: app.owner, engineering_team: app.engineering_team, business_area: app.business_area,
           region: app.region, criticality: app.criticality, lifecycle: app.lifecycle, description: app.description,
           crew: app.crew, stream_id: app.stream_id ? String(app.stream_id) : null };
-    attrs = { ...app.attributes }; errs = {}; editing = true;
+    attrs = { ...app.attributes }; errs = {}; editing = true; loadCrews().catch(() => {});
   }
   async function save() {
     if (!app) return;
@@ -112,7 +116,7 @@
   }
 </script>
 
-<div class="page">
+<div class="page dense">
   <a class="small back" href="/applications"><Icon name="arrowLeft" size={13} />Applications</a>
   {#if error}
     <div class="card empty"><strong>Application not available</strong>{error}</div>
@@ -210,7 +214,10 @@
       <div class="field">Application owner<div class="mt"><Select bind:value={f.owner} options={userOptions(f.owner)} remoteSearch={searchPeople} allowCustom clearable placeholder="Choose a person…" /></div></div>
       <div class="field">Stream<div class="mt"><Select bind:value={f.stream_id} options={teamOptions(app?.stream_id)} clearable placeholder="No stream" invalid={!!errs.stream_id} /></div>
         {#if errs.stream_id}<span class="field-error">{errs.stream_id}</span>{:else}<span class="muted small">New risks go to this stream. To move existing risks too, use Applications → Assign to stream.</span>{/if}</div>
-      {#each [['crew', 'crew', 'Crew'], ['engineering_team', 'engineering_team', 'Engineering team'], ['business_area', 'business_area', 'Business area'], ['region', 'region', 'Region'], ['criticality', 'criticality', 'Criticality'], ['lifecycle', 'app_lifecycle', 'Lifecycle']] as [col, lk, label]}
+      <div class="field">Crew<div class="mt"><Select bind:value={f.crew} options={fCrews} clearable disabled={!f.stream_id} invalid={!!errs.crew}
+        placeholder={!f.stream_id ? 'Put it in a stream first' : fCrews.length ? 'No crew' : 'This stream has no crews yet'} /></div>
+        {#if errs.crew}<span class="field-error">{errs.crew}</span>{/if}</div>
+      {#each [['engineering_team', 'engineering_team', 'Engineering team'], ['business_area', 'business_area', 'Business area'], ['region', 'region', 'Region'], ['criticality', 'criticality', 'Criticality'], ['lifecycle', 'app_lifecycle', 'Lifecycle']] as [col, lk, label]}
         <div class="field">{label}
           <div class="mt"><Select bind:value={f[col]} options={listOptions(lk, f[col])} allowCustom={!valueList(lk)?.strict}
             clearable={col !== 'lifecycle'} invalid={!!errs[col]} placeholder="Choose…" /></div>

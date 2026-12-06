@@ -6,7 +6,8 @@
   import { explorerLink, heldUp, HELD, type HeldKind, type HeldRow, type Tower } from '$lib/explorer';
   import type { GridColumn } from '$lib/grid';
 
-  let { d, ini, kind = '', onclose }: { d: Tower; ini: Tower['initiatives'][number]; kind?: HeldKind | ''; onclose: () => void } = $props();
+  let { d, ini, kind = '', onclose, link = explorerLink }: { d: Tower; ini: Tower['initiatives'][number]; kind?: HeldKind | ''; onclose: () => void;
+    link?: (q: Record<string, string | number | undefined>) => string } = $props();
   let show = $state<HeldKind | ''>(kind);
   let byLead = $state(false);
   const all = $derived(heldUp(d, ini.id));
@@ -21,7 +22,7 @@
     { key: 'pct', label: 'Finished', width: 110, align: 'right', text: (r) => `${r.finished} of ${r.total}` },
   ];
   // The address first: closing takes the initiative away with it.
-  function leave(swci?: number) { const to = explorerLink({ ini: ini.id, swci, stage: show || undefined }); onclose(); goto(to); }
+  function leave(swci?: number) { const to = link({ ini: ini.id, swci, stage: show || undefined }); onclose(); goto(to); }
   const go = (r: HeldRow) => leave(r.id);
 </script>
 

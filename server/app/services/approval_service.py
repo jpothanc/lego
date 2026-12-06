@@ -17,6 +17,7 @@ from app.core.context import today, utcnow
 from app.core.errors import Conflict, Forbidden, NotFound, ValidationFailed, field_error
 from app.db.tables import app_user, risk, risk_approval, role_permission, team_member
 from app.security.permissions import ROLE_ADMIN, ROLE_USER
+from app.security import roles as levels
 from app.security.principal import Principal
 from app.services import audit
 from app.services.inbox import notify
@@ -58,12 +59,12 @@ class ApprovalService:
             role_permission.c.role == ROLE_USER, role_permission.c.permission == permission)).first())
         roles = [ROLE_ADMIN] + ([ROLE_USER] if user_role_has else [])
         leads = self.stream_leads(conn, stream_id)
-        conds = [app_user.c.role.in_(roles)]
+        conds = [levels.has_role(*roles)]
         if leads:
             conds.append(func.lower(app_user.c.user_id).in_(list(leads)))
         out = [{"user_id": r[0], "display_name": r[1], "stream_role": leads.get(r[0].lower())} for r in conn.execute(
             select(app_user.c.user_id, app_user.c.display_name)
-            .where(app_user.c.active == True, app_user.c.role != "swci_lead", or_(*conds)).order_by(app_user.c.display_name))]  # noqa: E712
+            .where(app_user.c.active == True, or_(app_user.c.role != "swci_lead", app_user.c.extra_roles.isnot(None)), or_(*conds)).order_by(app_user.c.display_name))]  # noqa: E712
         rank = {"risk_lead": 0, "stream_lead": 1}
         out.sort(key=lambda u: rank.get(u["stream_role"], 2))
         return out

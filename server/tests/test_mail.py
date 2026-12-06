@@ -16,7 +16,9 @@ S = "/api/v1/admin/notifications/settings"
 @pytest.fixture()
 def out(w, monkeypatch):
     sent = []
+    import app.services.work_priority as work_mod
     monkeypatch.setattr(mailer_mod, "send_email", lambda cfg, **kw: sent.append(kw))
+    monkeypatch.setattr(work_mod, "send_email", lambda cfg, **kw: (sent.append(kw), w["mails"].append(kw)))     # "Notify SWCI leads" and reminders send straight away
     monkeypatch.delenv("LEGO_BASE_URL", raising=False)
     _set(w, email_enabled=True, base_url="https://lego.uat.test/")
     for u in ("rt.one", "rt.two"):
@@ -146,31 +148,53 @@ def test_initiative_draft_preview_and_manual_send(w, out):
 
 # ── prioritised ──────────────────────────────────────────────────────
 
-def test_prioritising_emails_the_lead_and_group_with_every_detail(w, out):
+N = "/api/v1/work/notices"
+
+
+def _notify(w, h=RL, **kw):
+    return w["c"].post(N + "/send", json=kw, headers=h)
+
+
+def _chase(w, ids):
+    """Something in the mail queue (chases still go out by themselves)."""
+    r = w["c"].post("/api/v1/work/chase", headers=RL, json={"items": ids}).json()
+    assert r["done"] == ids, r
+    return r
+
+
+def test_prioritising_emails_nobody_until_the_risk_lead_notifies(w, out):
     r = _prio(w).json()
-    assert [e.lower() for e in r["emailed"]] == ["router@x.test", "sw.lead@x.test"] and out == []
-    assert _flush(w)["sent"] == 2 and _to(out) == ["router@x.test", "sw.lead@x.test"]
-    m = out[0]
-    for x in ("AT-1", "Order Router", "RHEL", "Host", "srv1", "OS", "RHEL7", "This week please", "SW.LEAD", (date.today() + timedelta(days=5)).strftime("%d %b %Y")):
-        assert x in m["html"] and x in m["body"] or x == "Order Router", x
-    assert "R.LEAD prioritised these items" in m["body"] and "Secret detail" not in m["html"] and "https://lego.uat.test/work" in m["html"]
-    assert _flush(w)["sent"] == 0
+    assert r["emailed"] == [] and _flush(w)["sent"] == 0 and out == [] and _status(w) == []
+    assert any("for you" in i["title"] for i in w["c"].get("/api/v1/inbox", headers=SW).json()["items"])     # in Lego at once
+    n = w["c"].get(N, headers=RL).json()
+    assert n["total"] == 2 and n["items"][0]["new"] == 2 and {pp["email"].lower() for pp in n["items"][0]["people"]} == {"router@x.test", "sw.lead@x.test"}
+    pv = w["c"].post(N + "/preview", json={}, headers=RL).json()
+    assert [pp["count"] for pp in pv["people"]] == [2, 2] and out == []                                   # a preview sends nothing
+    sent = _notify(w, message="Two for this week").json()
+    assert sorted(e.lower() for e in sent["sent"]) == ["router@x.test", "sw.lead@x.test"] and sent["items"] == 2
+    m = next(x for x in out if x["to"][0].lower() == "sw.lead@x.test")
+    for x in ("AT-1", "RHEL", "srv1", "This week please", "Two for this week", "New for you", (date.today() + timedelta(days=5)).isoformat()):
+        assert x in m["html"], x
+    assert "2 new" in m["subject"] and "Secret detail" not in m["html"]
+    assert w["c"].get(N, headers=RL).json()["total"] == 0 and _notify(w).status_code == 422             # nothing new: nothing to send
+    assert any(i["kind"] == "notice" for i in w["c"].get(L).json()["items"])
 
 
 def test_items_link_straight_to_them_when_lego_is_initiatives_only(w, out):
     w["c"].app.state.services.settings.features.risks = False
-    ids = _prio(w).json()["ids"]
-    _flush(w)
+    ids = _prio(w, [{"kind": "item", "ref_id": w["row"]["id"]}]).json()["ids"]
+    _notify(w)
     assert all("https://lego.uat.test/my?item=%d" % i in out[0]["html"] for i in ids)
 
 
-def test_prioritise_email_can_be_switched_off_or_chosen(w, out):
-    _set(w, mail_work=False)
-    one = [{"kind": "risk", "ref_id": w["risks"][0]["id"]}]
-    two = [{"kind": "item", "ref_id": w["row"]["id"]}]
-    assert _prio(w, one).json()["emailed"] == [] and _prio(w, two, email=True).json()["emailed"] != []
-    _set(w, mail_work=True)
-    assert _prio(w, [{"kind": "risk", "ref_id": w["risks"][1]["id"]}], email=False).json()["emailed"] == []
+def test_notify_needs_email_on_and_a_risk_lead(w, out):
+    _prio(w)
+    _set(w, email_enabled=False)
+    r = _notify(w)
+    assert r.status_code == 422 and "turned off" in r.text and w["c"].get(N, headers=RL).json()["total"] == 2   # nothing marked as told
+    _set(w, email_enabled=True)
+    assert w["c"].get(N, headers=SW).json()["total"] == 0 and _notify(w, h=SW).status_code == 422          # not theirs to send
+    assert w["c"].get(N, headers=OUT).json()["total"] == 0                                                  # not their stream
 
 
 def test_many_assignments_are_one_email_and_withdrawn_ones_are_left_out(w, out):
@@ -178,27 +202,64 @@ def test_many_assignments_are_one_email_and_withdrawn_ones_are_left_out(w, out):
         _prio(w, [{"kind": "risk", "ref_id": w["risks"][i]["id"]}])
     with w["db"].read() as conn:
         pid = conn.execute(select(wp.c.id).order_by(wp.c.id)).scalar()
-    assert _do(w, pid, "withdraw", {}, RL).status_code == 204
-    assert _flush(w)["sent"] == 2 and len(out) == 2 and "2 items" in out[0]["subject"]
+    assert _do(w, pid, "withdraw", {}, RL).status_code == 204          # never emailed, then taken back: not mentioned at all
+    _notify(w)
+    assert len(out) == 2 and "2 new" in out[0]["subject"] and "removed" not in out[0]["subject"]
 
 
-def test_new_lead_and_new_date_are_emailed(w, out):
+def test_only_what_changed_is_emailed_new_lead_date_and_note(w, out):
     c = w["c"]
     c.put("/api/v1/work/contacts", json={"application_ids": [w["a"]["id"]], "leads": ["sw.lead", "sw.two"], "default_lead": "sw.lead"}, headers=RL)
-    pid = _prio(w).json()["ids"][0]
-    _flush(w)
+    pid = _prio(w, [{"kind": "item", "ref_id": w["row"]["id"]}]).json()["ids"][0]
+    _notify(w)
     out.clear()
     U = "/api/v1/work/items/%d" % pid
     v = c.get(U, headers=RL).json()["version"]
     assert c.patch(U, json={"version": v, "assignee": "sw.two"}, headers=RL).status_code == 200
-    _flush(w)
-    assert "sw.two@x.test" in _to(out) and "sw.lead@x.test" not in _to(out)
+    assert out == [] and _flush(w)["sent"] == 0                                                            # nothing by itself
+    _notify(w)
+    by = {m["to"][0].lower(): m for m in out}
+    assert "sw.two@x.test" in by and "lead SW.LEAD → SW.TWO" in by["sw.two@x.test"]["html"]
+    assert "Given to someone else" in by["sw.lead@x.test"]["html"] and "given to SW.TWO" in by["sw.lead@x.test"]["html"]
     out.clear()
-    assert c.patch(U, json={"version": v + 1, "due_date": (date.today() + timedelta(days=20)).isoformat()}, headers=RL).status_code == 200
-    _flush(w)
-    assert "new date" in out[0]["subject"]
+    new_due = (date.today() + timedelta(days=20)).isoformat()
+    assert c.patch(U, json={"version": v + 1, "due_date": new_due}, headers=RL).status_code == 200
+    # Moved, and moved back before anyone was told: nothing to say.
+    assert c.patch(U, json={"version": v + 2, "due_date": DUE}, headers=RL).status_code == 200
+    assert c.get(N, headers=RL).json()["total"] == 0
+    assert c.patch(U, json={"version": v + 3, "due_date": new_due}, headers=RL).status_code == 200
+    _notify(w)
+    m = next(x for x in out if x["to"][0].lower() == "sw.two@x.test")
+    assert "1 changed" in m["subject"] and "due %s → %s" % (DUE, new_due) in m["html"]
     out.clear()
-    assert c.patch(U, json={"version": v + 2, "note": "just a note"}, headers=RL).status_code == 200 and _flush(w)["sent"] == 0
+    assert c.patch(U, json={"version": v + 4, "note": "just a note"}, headers=RL).status_code == 200
+    _notify(w)
+    assert "note changed" in next(x for x in out if x["to"][0].lower() == "sw.two@x.test")["html"]
+    assert [u["action"] for u in c.get(U, headers=RL).json()["updates"]].count("emailed") == 4
+
+
+def test_taken_off_after_an_email_says_so_once(w, out):
+    pid = _prio(w, [{"kind": "item", "ref_id": w["row"]["id"]}]).json()["ids"][0]
+    _notify(w)
+    out.clear()
+    assert _do(w, pid, "withdraw", {}, RL).status_code == 204
+    n = w["c"].get(N, headers=RL).json()
+    assert n["items"][0]["removed"] == 1
+    _notify(w)
+    m = next(x for x in out if x["to"][0].lower() == "sw.lead@x.test")
+    assert "Taken off your list" in m["html"] and "1 removed" in m["subject"]
+    assert w["c"].get(N, headers=RL).json()["total"] == 0                                                  # said once
+
+
+def test_unsent_changes_remind_the_risk_lead_once_a_day_and_never_email_swci_leads(w, out):
+    svc = w["c"].app.state.services.prio
+    _prio(w)
+    assert svc.notice_reminders() == 0                                                                     # not yet: give them time
+    with w["db"].begin() as conn:
+        conn.execute(update(wp).values(assigned_at=utcnow() - timedelta(hours=5)))
+    assert svc.notice_reminders() == 1 and svc.notice_reminders() == 0
+    assert any(i["title"].startswith("Not emailed yet: 2 changes") for i in w["c"].get("/api/v1/inbox", headers=RL).json()["items"])
+    assert _flush(w)["sent"] == 0 and out == []
 
 
 def test_draft_shows_what_prioritising_would_send(w, out):
@@ -225,7 +286,7 @@ def test_failures_are_retried_later_then_given_up_and_can_be_sent_again(w, out, 
             raise RuntimeError("mailbox full")
         out.append(kw)
     monkeypatch.setattr(mailer_mod, "send_email", boom)
-    _prio(w)
+    _chase(w, _prio(w).json()["ids"])
     assert _flush(w) == {"sent": 1, "failed": 1, "cancelled": 0} and _flush(w)["failed"] == 0       # not again at once
     for _ in range(8):
         with w["db"].begin() as conn:
@@ -242,7 +303,7 @@ def test_failures_are_retried_later_then_given_up_and_can_be_sent_again(w, out, 
 
 
 def test_interrupted_is_never_sent_twice_and_old_news_is_dropped(w, out):
-    _prio(w)
+    _chase(w, _prio(w).json()["ids"])
     with w["db"].begin() as conn:
         ids = [r[0] for r in conn.execute(select(mail_queue.c.id).order_by(mail_queue.c.id))]
         conn.execute(update(mail_queue).where(mail_queue.c.id == ids[0]).values(status="sending", at=utcnow() - timedelta(hours=1)))
@@ -252,7 +313,7 @@ def test_interrupted_is_never_sent_twice_and_old_news_is_dropped(w, out):
 
 
 def test_turning_email_off_holds_what_is_waiting(w, out):
-    _prio(w)
+    _chase(w, _prio(w).json()["ids"])
     _set(w, email_enabled=False)
     assert _flush(w)["sent"] == 0 and out == []
     _set(w, email_enabled=True)
@@ -260,7 +321,7 @@ def test_turning_email_off_holds_what_is_waiting(w, out):
 
 
 def test_nothing_waits_long_for_more(w, out):
-    _prio(w)
+    _chase(w, _prio(w).json()["ids"])
     assert w["c"].app.state.services.mailer.flush()["sent"] == 0              # settling: more may follow
     with w["db"].begin() as conn:
         conn.execute(update(mail_queue).values(at=utcnow() - timedelta(seconds=20)))
@@ -314,7 +375,7 @@ def test_reminders_say_everything_and_are_in_the_log(w, out):
 
 
 def test_done_items_are_not_in_a_waiting_email(w, out):
-    _prio(w)
+    _chase(w, _prio(w).json()["ids"])
     with w["db"].begin() as conn:
         conn.execute(update(wp).values(status="completed"))
         conn.execute(update(initiative_item).values(status="done"))
@@ -355,7 +416,7 @@ def test_audit_by_period_and_filters(w, out):
 
 
 def test_what_was_sent_is_kept_with_its_history(w, out):
-    _prio(w)
+    _chase(w, _prio(w).json()["ids"])
     _flush(w)
     x = w["c"].get(L + "?days=1").json()["items"][0]
     m = w["c"].get(L + "/%d" % x["id"]).json()
@@ -369,8 +430,9 @@ def test_every_way_of_sending_is_audited(w, out, monkeypatch):
     from app.services import report_service
     c = w["c"]
     monkeypatch.setattr(report_service, "send_email", lambda cfg, **kw: out.append(kw))
-    _prio(w)
+    _chase(w, _prio(w).json()["ids"])
     _flush(w)
+    _notify(w)
     c.post(w["A"] + "/email/send", json={"confirm_recipients": [r["email"] for r in c.post(w["A"] + "/email/preview", json={}).json()["recipients"]]})
     c.post("/api/v1/admin/mail/test", json={"to": "me@x.test"})
     with w["db"].begin() as conn:
@@ -379,7 +441,7 @@ def test_every_way_of_sending_is_audited(w, out, monkeypatch):
     t = c.get("/api/v1/reports/templates").json()["items"][0]
     c.post("/api/v1/reports/templates/%d/send" % t["id"], json={"email_groups": ["router"], "dry_run": False})
     kinds = {i["kind"] for i in c.get(L).json()["items"]}
-    assert {"work", "manual", "test", "reminder", "report"} <= kinds
+    assert {"chase", "notice", "manual", "test", "reminder", "report"} <= kinds
     with w["db"].read() as conn:
         from app.db.tables import audit_event
         n = conn.execute(select(audit_event.c.id).where(audit_event.c.entity_type == "email")).all()
@@ -399,3 +461,158 @@ def test_many_items_are_rows_and_stay_small(w, out):
     m = svc.work_mail([a, b], "work", base=base, preview=False)["html"]
     assert "Ann" in m and "Ben" in m and "Other &lt;b&gt;" in m and ">Lead<" in m
     assert ">Status<" in svc.work_mail([a, b], "reminder", base=base, preview=False)["html"] and "OS" in svc.work_mail([a], "work", base=base, preview=False)["html"]
+
+
+def test_a_report_goes_to_audiences_each_person_only_their_own_rows(w, monkeypatch):
+    from app.services import report_service
+    c, sent = w["c"], []
+    monkeypatch.setattr(report_service, "send_email", lambda cfg, **kw: sent.append(kw))
+    _set(w, email_enabled=True)
+    crew_a = next(x for x in c.get("/api/v1/crews").json()["items"] if x["name"] == "Crew A")
+    assert c.post("/api/v1/admin/users", json={"user_id": "c.lead", "display_name": "C Lead", "email": "c.lead@x.test"}).status_code == 201
+    assert c.post("/api/v1/crews/%d/members" % crew_a["id"], json={"user_id": "c.lead", "role": "crew_lead"}).status_code == 200
+    t = {x["template_key"]: x for x in c.get("/api/v1/reports/templates").json()["items"]}
+    R = "/api/v1/reports/templates/%d" % t["work_by_swci"]["id"]
+    to = lambda: {m["to"][0].lower(): m for m in sent}
+
+    # Filters: AT-1 is in Crew A and Agency Trading, CE-1 in no crew and Cash Equities.
+    p = c.get(R + "/preview").json()
+    assert p["crew_options"] == ["Crew A", "-"] and {r["swci"] for r in p["rows"]} == {"AT-1", "CE-1"}
+    assert [o["label"] for o in p["stream_options"]] == ["Agency Trading", "Cash Equities"]
+    # Each crew sits inside its stream; with one stream selected, only that stream and its crews.
+    assert p["crew_choices"] == [{"value": "Crew A", "label": "Crew A", "stream": str(w["at"]["id"])}, {"value": "-", "label": "No crew", "stream": None}]
+    one = c.get(R + "/preview", headers={"X-Stream": str(w["ce"]["id"])}).json()
+    assert [o["label"] for o in one["stream_options"]] == ["Cash Equities"] and one["crew_choices"] == []
+    assert {a["key"] for a in p["audiences"]} == {"crew_leads", "risk_leads", "stream_leads", "risk_team", "swci_leads"}
+    assert {r["swci"] for r in c.get(R + "/preview?crews=Crew A").json()["rows"]} == {"AT-1"}
+    assert {r["swci"] for r in c.get(R + "/preview?crews=-").json()["rows"]} == {"CE-1"}
+    assert {r["swci"] for r in c.get(R + "/preview?streams=%d" % w["ce"]["id"]).json()["rows"]} == {"CE-1"}
+
+    # Who gets what, before sending: each risk lead their stream, the crew lead their crew.
+    e = c.post(R + "/email-preview", json={"audiences": ["crew_leads", "risk_leads"]}).json()
+    got = {d["email"]: (d["scope"], d["rows"], d["roles"]) for d in e["deliveries"]}
+    assert got == {"c.lead@x.test": ("Crew A", 1, ["Crew lead"]), "r.lead@x.test": ("Agency Trading", 1, ["Risk lead"]),
+                   "o.ther@x.test": ("Cash Equities", 1, ["Risk lead"])}
+    assert e["gaps"] == [] and e["recipient_count"] == 3
+    one = c.post(R + "/email-preview", json={"audiences": ["crew_leads"], "person": "c.lead@x.test"}).json()["email"]
+    assert "AT-1" in one["html"] and "CE-1" not in one["html"] and "Crew A" in one["subject"]
+    assert c.post(R + "/email-preview", json={"audiences": ["crew_leads"], "person": "nobody@x.test"}).status_code == 404
+
+    # Sending: crew leads only.
+    r = c.post(R + "/send", json={"audiences": ["crew_leads"]}).json()
+    assert r["status"] == "sent" and list(to()) == ["c.lead@x.test"] and "CE-1" not in to()["c.lead@x.test"]["html"]
+    assert c.get("/api/v1/reports/runs").json()["items"][0]["detail"] == "Crew leads: 1 person"
+
+    # A group gets the whole report; someone in two audiences gets one email with both.
+    sent.clear()
+    c.post("/api/v1/streams/%d/members" % w["ce"]["id"], json={"user_id": "c.lead", "role": "risk_lead"})
+    c.post(R + "/send", json={"email_groups": ["router"], "audiences": ["crew_leads", "risk_leads"]})
+    assert set(to()) == {"router@x.test", "c.lead@x.test", "r.lead@x.test", "o.ther@x.test"}
+    both = to()["c.lead@x.test"]
+    assert "CE-1" in to()["router@x.test"]["html"] and "AT-1" in both["html"] and "CE-1" in both["html"] and len(sent) == 4
+    assert "Crew A · Cash Equities" in both["subject"]
+
+    # SWCI leads: their SWCIs; the stream filter holds for everyone; what nobody would hear about is named.
+    sent.clear()
+    e = c.post(R + "/email-preview", json={"audiences": ["swci_leads"]}).json()
+    assert [(d["email"], d["scope"]) for d in e["deliveries"]] == [("sw.lead@x.test", "AT-1")] and e["gaps"] == ["1 SWCI with no SWCI lead email: CE-1"]
+    c.post(R + "/send", json={"audiences": ["risk_leads"], "streams": [str(w["at"]["id"])]})
+    assert set(to()) == {"r.lead@x.test"}
+    b = c.post("/api/v1/crews", json={"stream_id": w["ce"]["id"], "name": "Crew B"}).json()
+    c.put("/api/v1/crews/%d/swcis" % b["id"], json={"application_ids": [w["b"]["id"]]})
+    assert c.post(R + "/email-preview", json={"audiences": ["crew_leads"]}).json()["gaps"] == ["Crew B has no crew lead with an email"]
+    assert c.post(R + "/send", json={"audiences": ["nope"]}).status_code == 422
+
+    # Schedules go to audiences too, limited to crews or streams.
+    s = c.post("/api/v1/reports/schedules", json={"template_id": t["work_by_swci"]["id"], "name": "Crews weekly", "cadence": "weekly", "weekday": 0,
+                                                  "hour_local": 8, "audiences": ["crew_leads"], "crews": ["Crew A"]})
+    assert s.status_code == 201, s.text
+    assert (s.json()["audiences"], s.json()["crews"], s.json()["email_groups"]) == (["crew_leads"], ["Crew A"], [])
+    assert c.post("/api/v1/reports/schedules", json={"template_id": t["work_by_swci"]["id"], "name": "Nobody", "cadence": "daily", "hour_local": 8}).status_code == 422
+    sent.clear()
+    c.app.state.services.reports.run_due_schedules(force=True)
+    assert list(to()) == ["c.lead@x.test"]
+
+    # A risk lead of Agency Trading: no stream choice, only that stream's crews and rows; their schedules stay in it.
+    rl = as_user("r.lead", ["user"])
+    p = c.get(R + "/preview", headers=rl).json()
+    assert p["pick_stream"] is False and p["stream_options"] == []
+    assert {x["value"] for x in p["crew_choices"]} - {"-"} == {"Crew A"} and {r["swci"] for r in p["rows"]} == {"AT-1"}
+    assert {r["swci"] for r in c.get(R + "/preview?streams=%d" % w["ce"]["id"], headers=rl).json()["rows"]} == {"AT-1"}
+    s = c.post("/api/v1/reports/schedules", headers=rl, json={"template_id": t["work_by_swci"]["id"], "name": "Mine", "cadence": "daily", "hour_local": 8,
+                                                              "audiences": ["crew_leads"], "streams": [str(w["ce"]["id"])]})
+    assert s.status_code == 201, s.text
+    assert s.json()["streams"] == [str(w["at"]["id"])]
+
+
+def test_a_schedule_goes_out_on_several_days_and_times_and_not_when_there_is_nothing(w, monkeypatch):
+    from datetime import datetime
+    from app.db.tables import report_schedule
+    from app.services import report_service
+    from app.services.report_service import ReportService
+    c, sent = w["c"], []
+    monkeypatch.setattr(report_service, "send_email", lambda cfg, **kw: sent.append(kw))
+    _set(w, email_enabled=True)
+    t = {x["template_key"]: x for x in c.get("/api/v1/reports/templates").json()["items"]}
+    svc = c.app.state.services.reports
+
+    # Monday and Thursday, at 08:00 and 17:00.
+    s = c.post("/api/v1/reports/schedules", json={"template_id": t["work_by_swci"]["id"], "name": "Twice", "cadence": "weekly",
+                                                  "days": [3, 0], "hours": [17, 8], "email_groups": ["router"]})
+    assert s.status_code == 201, s.text
+    x = s.json()
+    assert (x["days"], x["hours"], x["weekday"], x["hour_local"], x["skip_empty"]) == ([0, 3], [8, 17], 0, 8, True)
+    due = ReportService._schedule_due
+    row = {**x, "days": "[0, 3]", "hours": "[8, 17]"}
+    mon, thu, tue = datetime(2026, 12, 7, 8, 5), datetime(2026, 12, 10, 17, 1), datetime(2026, 12, 8, 8, 0)
+    assert due(row, mon) and due(row, thu) and not due(row, tue) and not due(row, datetime(2026, 12, 7, 9, 0))
+    monthly = {"cadence": "monthly", "days": "[15, 31]", "hours": "[9]", "weekday": 15, "hour_local": 9}
+    assert due(monthly, datetime(2026, 2, 28, 9)) and due(monthly, datetime(2026, 2, 15, 9)) and not due(monthly, datetime(2026, 2, 27, 9))
+    for bad in ({"days": []}, {"days": [7]}, {"hours": []}, {"hours": [24]}):
+        assert c.patch("/api/v1/reports/schedules/%d" % x["id"], json=dict(bad, version=x["version"])).status_code == 422, bad
+
+    # Runs at 08:00; not again in the same hour; again at 17:00.
+    svc.run_due_schedules(now=mon)
+    assert len(sent) == 1
+    svc.run_due_schedules(now=mon)
+    assert len(sent) == 1
+    with w["db"].begin() as conn:
+        conn.execute(update(report_schedule).values(last_run_at=utcnow() - timedelta(hours=9)))
+    svc.run_due_schedules(now=datetime(2026, 12, 7, 17, 2))
+    assert len(sent) == 2
+
+    # Nothing to report: nobody gets an email, and the run says so; unless asked to send anyway.
+    sent.clear()
+    E = "/api/v1/reports/templates/%d/send" % t["work_signoff"]["id"]
+    assert c.get("/api/v1/reports/templates/%d/preview" % t["work_signoff"]["id"]).json()["total"] == 0
+    r = c.post(E, json={"email_groups": ["router"]}).json()
+    assert r["status"] == "skipped" and sent == [] and c.get("/api/v1/reports/runs").json()["items"][0]["status"] == "skipped"
+    assert c.post(E, json={"email_groups": ["router"], "skip_empty": False}).json()["status"] == "sent" and len(sent) == 1
+
+
+def test_the_risk_team_chases_and_it_is_emailed_kept_and_on_the_scorecard(w, out):
+    from app.services import scoring
+    c = w["c"]
+    rows = [c.post(w["I"] + "/items", json={"application_id": w["a"]["id"], "attributes": {"host": "chase%d" % n, "os": "RHEL7"}}).json() for n in range(2)]
+    ids = _prio(w, [{"kind": "item", "ref_id": r["id"]} for r in rows], email=False).json()["ids"]
+    _flush(w)
+    out.clear()
+    C = "/api/v1/work/chase"
+    assert c.post(C, headers=SW, json={"items": ids}).json()["done"] == []                       # the SWCI lead can't chase
+    r = c.post(C, headers=RL, json={"items": ids, "note": "Due Friday, any news?"}).json()
+    assert r["done"] == ids and "sw.lead@x.test" in r["emailed"]
+    _flush(w)
+    mails = [m for m in out if m["to"][0].lower() == "sw.lead@x.test"]
+    assert len(mails) == 1 and "chased" in mails[0]["subject"].lower() and "2 items" in mails[0]["subject"]   # one email for both
+    # Kept: history, audit, the lead's inbox, and the counts on the list.
+    x = c.get("/api/v1/work/items/%d" % ids[0], headers=RL).json()
+    assert x["updates"][0]["action"] == "chased" and x["updates"][0]["comment"] == "Due Friday, any news?" and x["chased"] == 1 and x["chased_at"]
+    assert any("chasing" in i["title"] for i in c.get("/api/v1/inbox", headers=SW).json()["items"])
+    assert "chased" in c.get("/api/v1/audit?entity_type=work_priority&page_size=50").text
+    # Not twice within the hour; not once it is reported.
+    assert [f["error"] for f in c.post(C, headers=RL, json={"items": [ids[0]]}).json()["failed"]] == ["Chased less than an hour ago."]
+    _do(w, ids[1], "report", {"status": "completed", "comment": "done"}, SW)
+    assert c.post(C, headers=RL, json={"items": [ids[1]]}).json()["failed"][0]["error"].startswith("Only work that is not reported")
+    # On the scorecard: counted for the SWCI, and in what it says.
+    item = c.get("/api/v1/scores?period=" + scoring.key_for(date.today(), "quarter"), headers=RL).json()["items"]
+    assert next(i for i in item if i["application"]["id"] == w["a"]["id"])["chased"] >= 1

@@ -4,11 +4,17 @@ export type Kind = 'quarter' | 'half' | 'year';
 export interface Part { key: string; label: string; weight: number }
 export interface Period { key: string; label: string; kind: Kind; start: string; end: string; running: boolean; frozen: boolean; previous: string; parts: Part[]; min_items: number }
 export interface ScoreLine {
-  application: { id: number; swci: string; name: string; stream_id: number | null }; lead: { user_id: string; display_name: string } | null;
+  application: { id: number; swci: string; name: string; stream_id: number | null; crew_id?: number | null; crew?: string | null }; lead: { user_id: string; display_name: string } | null;
   score: number | null; grade: string | null; previous: number | null; change: number | null; rank?: number;
   items: number; late: number; carried: number; parts: Record<string, number | null>; why: string[];
+  /** Times the risk team chased this SWCI's items in the period (shown, not weighed). */
+  chased?: number;
+  badges?: Badge[];
 }
-export interface Scorecard { period: Period; items: ScoreLine[]; initiatives: { id: number; name: string }[]; average: number | null }
+export interface Badge { key: 'top' | 'improved' | 'streak' | 'clean'; label: string; hint: string }
+export interface CrewScore { crew_id: number; crew: string | null; stream_id: number | null; swcis: number; scored: number; score: number | null; grade: string | null;
+  previous: number | null; change: number | null; late: number; chased: number; badges: number; rank?: number }
+export interface Scorecard { period: Period; items: ScoreLine[]; initiatives: { id: number; name: string }[]; average: number | null; crews?: CrewScore[] }
 export interface ScoreRow {
   id: number; title: string; label: string; initiative_name: string | null; weight: number; due: string; moved: boolean; assignee: string | null;
   carry: boolean; finished: string | null; late: number; returns: number; paused: number; why: string[];
@@ -20,7 +26,10 @@ export interface ScoreDetail {
   trend: { key: string; label: string; score: number | null; grade: string | null; items: number; running: boolean }[];
   lead_changes: { at: string; old: string; new: string | null }[];
 }
-export interface MyScores { period: Period; items: { application: { id: number; swci: string; name: string }; score: number | null; grade: string | null; items: number; late: number; previous: number | null }[] }
+export interface MyScores { period: Period; items: { application: { id: number; swci: string; name: string }; score: number | null; grade: string | null; items: number; late: number; previous: number | null; badges?: Badge[] }[] }
+/** How each badge looks, wherever it is shown. */
+export const BADGE: Record<Badge['key'], { icon: string; color: string }> = {
+  top: { icon: 'award', color: '#c48a00' }, improved: { icon: 'trendUp', color: '#1f8a5b' }, streak: { icon: 'flag', color: '#7c3aed' }, clean: { icon: 'shield', color: '#17739f' } };
 
 export const GRADE: Record<string, string> = { A: 'var(--success)', B: 'var(--info)', C: 'var(--warning)', D: 'var(--error)' };
 /** For charts, which can't read CSS tokens; the same hues as the rest of Control Tower. */

@@ -12,6 +12,7 @@ from sqlalchemy import Date, cast, func, select
 from app.core.context import today, utcnow
 from app.core.errors import Forbidden
 from app.db.tables import app_user, application, initiative, initiative_owner, swci_lead, team, team_member, work_priority as wp, work_update
+from app.security import roles as levels
 from app.security.principal import Principal
 from app.services import streams
 from app.services.explorer import REPORTED, STAGES
@@ -65,13 +66,13 @@ class TeamView:
             scope = self.scope(conn, p)
             names = {u.lower(): n for u, n in conn.execute(select(app_user.c.user_id, app_user.c.display_name))}
             seats: dict[str, dict] = {}
-            for u, n, level, role, sid, sname in conn.execute(select(
-                    app_user.c.user_id, app_user.c.display_name, app_user.c.role, team_member.c.role, team.c.id, team.c.name).select_from(
+            for u, n, level, extra, role, sid, sname in conn.execute(select(
+                    app_user.c.user_id, app_user.c.display_name, app_user.c.role, app_user.c.extra_roles, team_member.c.role, team.c.id, team.c.name).select_from(
                     team_member.join(app_user, func.lower(app_user.c.user_id) == func.lower(team_member.c.user_id))
                     .join(team, team.c.id == team_member.c.team_id)).where(team.c.id.in_(scope), app_user.c.active == True)):  # noqa: E712
                 x = seats.setdefault(u.lower(), {"user_id": u, "display_name": n, "role": None, "streams": []})
                 x["streams"].append({"id": sid, "name": sname})
-                r = role if role in streams.LEADS else "risk_team" if level == "risk_member" else "member"
+                r = role if role in streams.LEADS else "risk_team" if {"risk_member", "crew"} & set(levels.of({"role": level, "extra_roles": extra})) else "member"
                 if x["role"] is None or ("stream_lead", "risk_lead", "risk_team", "member").index(r) < ("stream_lead", "risk_lead", "risk_team", "member").index(x["role"]):
                     x["role"] = r
             apps = {i: {"id": i, "swci": s, "name": n} for i, s, n in conn.execute(

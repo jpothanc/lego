@@ -30,6 +30,7 @@ def w(client, db, mails):
     ce = c.post("/api/v1/admin/teams", json={"name": "Cash Equities"}).json()
     for t, u, r in ((at, "r.lead", "risk_lead"), (at, "s.lead", "stream_lead"), (at, "m.ember", "member"), (ce, "o.ther", "risk_lead")):
         assert c.post("/api/v1/streams/%d/members" % t["id"], json={"user_id": u, "role": r}).status_code == 200
+    assert c.post("/api/v1/crews", json={"stream_id": at["id"], "name": "Crew A"}).status_code == 201
     a = c.post("/api/v1/applications", json={"swci": "AT-1", "name": "Order Router", "stream_id": at["id"], "crew": "Crew A"}).json()
     b = c.post("/api/v1/applications", json={"swci": "CE-1", "name": "Algo", "stream_id": ce["id"]}).json()
     risks = [c.post("/api/v1/risks", json={"title": "Risk %d" % i, "category_code": "OPS", "severity_code": "HIGH", "description": "Secret detail",
@@ -74,7 +75,8 @@ def test_contacts_are_central_and_managed_by_the_streams_leads(w):
     assert c.put(U, json={"application_ids": [w["a"]["id"]], "email_group_id": 999}).status_code == 422
     assert c.put(U, json={"application_ids": [w["a"]["id"]], "crew": ""}).json() == {"changed": 1}
     assert c.get(U, headers=MEM).json()["groups"] == []
-    assert "crew" in c.get("/api/v1/meta").json()["lists"]
+    assert c.put(U, json={"application_ids": [w["a"]["id"]], "crew": "Crew B"}).status_code == 422   # not a crew of the stream
+    assert "crew" not in c.get("/api/v1/meta").json()["lists"]                                       # crews live under Streams
 
 
 def test_prioritise_lists_risks_and_rows_of_the_application(w):
@@ -134,7 +136,7 @@ def test_details_disappear_when_the_item_leaves_the_application(w):
         assert c.get("/api/v1/work/items/%d" % pid, headers=SW).json()["subject"] is None
 
 
-def test_report_and_sign_off(w):
+def test_report_goes_straight_to_verify_then_closed_externally(w):
     c = w["c"]
     rid, iid = _prio(w).json()["ids"]
     assert _do(w, iid, "report", {"status": "in_progress"}, MEM).status_code == 403
@@ -144,29 +146,29 @@ def test_report_and_sign_off(w):
         assert _do(w, iid, "report", {"status": st}, SW).status_code == 422   # needs a comment
     assert _do(w, iid, "report", {"status": "nope"}, SW).status_code == 422
     assert _do(w, iid, "report", {"status": "blocked", "comment": "Waiting for change window"}, SW).status_code == 200
+    # Reported finished: no separate sign-off, straight to the Risk team's Verify queue; what was reported is kept.
     d = _do(w, iid, "report", {"status": "completed", "comment": "Rebuilt on RHEL9, CHG123"}, SW).json()
-    assert d["status"] == "completed" and not d["can_sign"] and d["last_comment"].startswith("Rebuilt")
-    assert _do(w, iid, "sign-off", {"accept": True}, SW).status_code == 403
-    assert _do(w, iid, "sign-off", {"accept": False}, RL).status_code == 422
-    assert _do(w, iid, "sign-off", {"accept": False, "comment": "Attach the test result"}, RL).json()["status"] == "in_progress"
-    _do(w, iid, "report", {"status": "completed", "comment": "Attached"}, SW)
-    assert c.get(w["I"] + "/items").json()["items"][0]["status"] == "todo"
-    accepted = _do(w, iid, "sign-off", {"accept": True}, RL).json()
-    assert accepted["state"] == "open" and accepted["status"] == "verify" and accepted["signed_by"] == "r.lead"
-    assert accepted["can_verify"] and not accepted["can_complete"]
-    assert c.get(w["I"] + "/items").json()["items"][0]["status"] == "todo"
-    assert [u["action"] for u in accepted["updates"]][:2] == ["accepted", "status"]
-    assert _do(w, iid, "report", {"status": "in_progress"}, SW).status_code == 409      # with Risk team
+    assert d["status"] == "verify" and d["reported_status"] == "completed" and not d["can_sign"] and d["last_comment"].startswith("Rebuilt")
+    assert d["can_verify"] is False                                                     # the SWCI lead doesn't verify
+    v = _do(w, iid, "external", {"status": "open", "note": "x"}, SW)
+    assert v.status_code == 403
+    told = [i["title"] for i in c.get("/api/v1/inbox", headers=RL).json()["items"]]
+    assert any("please verify externally" in t for t in told)
+    assert _do(w, iid, "sign-off", {"accept": True}, RL).status_code == 409             # nothing to sign off any more
+    # The SWCI lead may still change it while it waits (say they reported too soon).
+    assert _do(w, iid, "report", {"status": "in_progress", "comment": "Not yet, sorry"}, SW).json()["status"] == "in_progress"
+    d = _do(w, iid, "report", {"status": "completed", "comment": "Attached"}, SW).json()
+    assert d["status"] == "verify" and c.get(w["I"] + "/items").json()["items"][0]["status"] == "todo"
     assert _do(w, iid, "complete", {}, RL).status_code == 409                           # need external closed
     assert _do(w, iid, "external", {"status": "open"}, RL).status_code == 422            # need a reason
-    assert _do(w, iid, "external", {"status": "open", "note": "Still in ServiceNow"}, RL).json()["status"] == "in_progress"
+    back = _do(w, iid, "external", {"status": "open", "note": "Still in ServiceNow"}, RL).json()
+    assert back["status"] == "in_progress" and back["reported_status"] is None
     assert c.get(w["I"] + "/items").json()["items"][0]["external_status"] == "open"
     _do(w, iid, "report", {"status": "completed", "comment": "Closed in ServiceNow"}, SW)
-    _do(w, iid, "sign-off", {"accept": True}, RL)
-    closed = _do(w, iid, "external", {"status": "closed", "note": "CHG123 closed"}, RL).json()
-    assert closed["status"] == "verify" and closed["external_status"] == "closed" and closed["can_complete"]
-    done = _do(w, iid, "complete", {"comment": "All good"}, RL).json()
-    assert done["state"] == "done" and done["signed_by"] == "r.lead"
+    # Closed externally: done, in one step, and it still says what the SWCI lead reported.
+    done = _do(w, iid, "external", {"status": "closed", "note": "CHG123 closed"}, RL).json()
+    assert done["state"] == "done" and done["status"] == "completed" and done["signed_by"] == "r.lead" and done["external_status"] == "closed"
+    assert done["can_undo_verify"] and _do(w, iid, "complete", {}, RL).status_code == 409
     assert c.get(w["I"] + "/items").json()["items"][0]["status"] == "done"
     assert [u["action"] for u in done["updates"]][:2] == ["completed", "external_closed"]
     assert _do(w, iid, "report", {"status": "in_progress"}, SW).status_code == 409      # finished
@@ -429,3 +431,123 @@ def test_overview_counts_what_is_not_prioritised_yet(w):
     assert todo()["AT-1"] == 1
     assert _prio(w, item).status_code == 201
     assert "AT-1" not in todo(OUT) and all(v == 0 for v in todo(SW).values())
+
+
+def test_the_verify_queue_closes_many_externally_or_sends_them_back(w):
+    c = w["c"]
+    row2 = c.post(w["I"] + "/items", json={"application_id": w["a"]["id"], "attributes": {"host": "srv2", "os": "RHEL7"}}).json()
+    ids = _prio(w, [{"kind": "item", "ref_id": w["row"]["id"]}, {"kind": "item", "ref_id": row2["id"]}]).json()["ids"]
+    for i in ids:
+        assert _do(w, i, "report", {"status": "completed", "comment": "Done here"}, SW).json()["status"] == "verify"   # no sign-off step
+
+    def ref(i):
+        return {"id": i, "version": c.get("/api/v1/work/items/%d" % i, headers=RL2).json()["version"]}
+    V = "/api/v1/work/verify"
+    assert c.post(V, headers=RL, json={"items": [ref(ids[0])], "status": "open"}).status_code == 422          # a reason, please
+    # One closes; one changed meanwhile (stale version) and is reported back, not lost.
+    r = c.post(V, headers=RL, json={"items": [ref(ids[0]), {"id": ids[1], "version": 1}], "status": "closed", "note": "CHG9 closed"}).json()
+    assert r["done"] == [ids[0]] and [f["id"] for f in r["failed"]] == [ids[1]]
+    first = c.get("/api/v1/work/items/%d" % ids[0], headers=RL2).json()
+    assert first["state"] == "done" and first["external_status"] == "closed" and first["external_note"] == "CHG9 closed"
+    # Still open externally: back to the SWCI lead.
+    r = c.post(V, headers=RL, json={"items": [ref(ids[1])], "status": "open", "note": "Still open in ServiceNow"}).json()
+    assert r["done"] == [ids[1]]
+    assert c.get("/api/v1/work/items/%d" % ids[1], headers=RL2).json()["status"] == "in_progress"
+    # Someone from another stream can't close anything here.
+    _do(w, ids[1], "report", {"status": "completed"}, SW)
+    r = c.post(V, headers=OUT, json={"items": [ref(ids[1])], "status": "closed"}).json()
+    assert r["done"] == [] and len(r["failed"]) == 1
+
+
+def test_a_risk_lead_signs_off_many_risks_at_once_or_sends_them_back(w):
+    """Prioritised risks still need a lead's sign-off (initiative rows go straight to Verify)."""
+    c = w["c"]
+    ids = _prio(w, [{"kind": "risk", "ref_id": r["id"]} for r in w["risks"]]).json()["ids"]
+    for i in ids:
+        assert _do(w, i, "report", {"status": "completed", "comment": "Done here"}, SW).status_code == 200
+
+    def ref(i):
+        return {"id": i, "version": c.get("/api/v1/work/items/%d" % i, headers=RL2).json()["version"]}
+    S = "/api/v1/work/sign-off"
+    assert c.post(S, headers=RL, json={"items": [ref(ids[0])], "accept": False}).status_code == 422             # a reason to send back
+    assert c.post(S, headers=RL, json={"items": [], "accept": True}).status_code == 422
+    # Two signed off together; one changed meanwhile (stale version) is reported back, not lost.
+    r = c.post(S, headers=RL, json={"items": [ref(ids[0]), ref(ids[1]), {"id": ids[2], "version": 1}], "accept": True, "comment": "Checked"}).json()
+    assert r["done"] == ids[:2] and [f["id"] for f in r["failed"]] == [ids[2]] and r["accept"] is True
+    assert {c.get("/api/v1/work/items/%d" % i, headers=RL2).json()["state"] for i in ids[:2]} == {"done"}          # a risk finishes on sign-off
+    # Sent back with one reason.
+    r = c.post(S, headers=RL, json={"items": [ref(ids[2])], "accept": False, "comment": "Attach the change number"}).json()
+    assert r["done"] == [ids[2]] and c.get("/api/v1/work/items/%d" % ids[2], headers=RL2).json()["status"] == "in_progress"
+    # Not for someone from another stream, nor for the member who is not a lead.
+    _do(w, ids[2], "report", {"status": "completed"}, SW)
+    for h in (OUT, MEM):
+        r = c.post(S, headers=h, json={"items": [ref(ids[2])], "accept": True}).json()
+        assert r["done"] == [] and len(r["failed"]) == 1, h
+
+
+def test_a_swci_lead_sets_the_status_of_many_at_once(w):
+    c = w["c"]
+    rows = [c.post(w["I"] + "/items", json={"application_id": w["a"]["id"], "attributes": {"host": "many%d" % n, "os": "RHEL7"}}).json() for n in range(3)]
+    ids = _prio(w, [{"kind": "item", "ref_id": r["id"]} for r in rows]).json()["ids"]
+
+    def refs(xs):
+        return [{"id": i, "version": c.get("/api/v1/work/items/%d" % i, headers=RL2).json()["version"]} for i in xs]
+    R = "/api/v1/work/report"
+    assert c.post(R, headers=SW, json={"items": refs(ids), "status": "blocked"}).status_code == 422             # blocked: say why
+    assert c.post(R, headers=SW, json={"items": refs(ids), "status": "verify"}).status_code == 422              # not theirs to set
+    r = c.post(R, headers=SW, json={"items": refs(ids), "status": "in_progress", "comment": "Started on all"}).json()
+    assert r["done"] == ids and r["failed"] == []
+    # Two finished (to Verify); the third changed meanwhile and is reported back, not lost.
+    r = c.post(R, headers=SW, json={"items": refs(ids[:2]) + [{"id": ids[2], "version": 1}], "status": "completed", "comment": "CHG55"}).json()
+    assert r["done"] == ids[:2] and [f["id"] for f in r["failed"]] == [ids[2]]
+    assert {c.get("/api/v1/work/items/%d" % i, headers=RL2).json()["status"] for i in ids[:2]} == {"verify"}
+    assert c.post(R, headers=SW2, json={"items": refs(ids[2:]), "status": "completed"}).json()["done"] == []    # not their SWCI
+
+
+def test_closed_externally_by_mistake_goes_back_to_verify(w):
+    c = w["c"]
+    rows = [c.post(w["I"] + "/items", json={"application_id": w["a"]["id"], "attributes": {"host": "undo%d" % n, "os": "RHEL7"}}).json() for n in range(2)]
+    ids = _prio(w, [{"kind": "item", "ref_id": r["id"]} for r in rows]).json()["ids"]
+    for i in ids:
+        _do(w, i, "report", {"status": "completed", "comment": "Done"}, SW)
+        _do(w, i, "external", {"status": "closed", "note": "CHG1 closed"}, RL)
+
+    def ref(i):
+        return {"id": i, "version": c.get("/api/v1/work/items/%d" % i, headers=RL2).json()["version"]}
+    U = "/api/v1/work/items/%d/undo-verify"
+    assert c.post(U % ids[0], headers=RL, json={"version": ref(ids[0])["version"], "reason": ""}).status_code == 422
+    assert c.post(U % ids[0], headers=SW, json={"version": ref(ids[0])["version"], "reason": "x"}).status_code == 403   # not the SWCI lead
+    back = c.post(U % ids[0], headers=RL, json={"version": ref(ids[0])["version"], "reason": "Wrong host checked"}).json()
+    assert back["state"] == "open" and back["status"] == "verify" and back["reported_status"] == "completed" and back["external_status"] is None
+    assert back["updates"][0]["action"] == "verify_undone" and back["updates"][0]["comment"] == "Wrong host checked"
+    assert c.post(U % ids[0], headers=RL, json={"version": back["version"], "reason": "again"}).status_code == 409    # not closed now
+    assert "verify_undone" in c.get("/api/v1/audit?entity_type=work_priority&page_size=50").text
+    # Many at once, one reason; another stream can't.
+    r = c.post("/api/v1/work/undo-verify", headers=OUT, json={"items": [ref(ids[1])], "reason": "x"}).json()
+    assert r["done"] == [] and len(r["failed"]) == 1
+    r = c.post("/api/v1/work/undo-verify", headers=RL, json={"items": [ref(ids[1])], "reason": "Checked the wrong system"}).json()
+    assert r["done"] == [ids[1]] and c.get("/api/v1/work/items/%d" % ids[1], headers=RL2).json()["status"] == "verify"
+
+
+def test_pulling_back_many_puts_them_back_to_prioritise(w):
+    c = w["c"]
+    rows = [c.post(w["I"] + "/items", json={"application_id": w["a"]["id"], "attributes": {"host": "back%d" % n, "os": "RHEL7"}}).json() for n in range(3)]
+    ids = _prio(w, [{"kind": "item", "ref_id": r["id"]} for r in rows]).json()["ids"]
+
+    def todo():
+        return next(x for x in c.get("/api/v1/work/overview", headers=RL).json()["items"] if x["swci"] == "AT-1")["todo"]
+    before = todo()
+
+    def ref(i):
+        return {"id": i, "version": c.get("/api/v1/work/items/%d" % i, headers=RL2).json()["version"]}
+    P = "/api/v1/work/withdraw"
+    assert c.post(P, headers=RL, json={"items": []}).status_code == 422
+    assert c.post(P, headers=SW, json={"items": [ref(ids[0])]}).json()["done"] == []           # the SWCI lead can't
+    r = c.post(P, headers=RL, json={"items": [ref(ids[0]), ref(ids[1]), {"id": ids[2], "version": 99}], "comment": "Wrong SWCI"}).json()
+    assert r["done"] == ids[:2] and [f["id"] for f in r["failed"]] == [ids[2]]
+    assert todo() == before + 2                                                                  # back in To prioritise
+    assert c.get("/api/v1/work/items/%d" % ids[0], headers=RL).status_code == 404               # off the lists
+    assert "Wrong SWCI" in c.get("/api/v1/audit?entity_type=work_priority&page_size=50").text
+    assert any("no longer a priority" in i["title"] for i in c.get("/api/v1/inbox", headers=SW).json()["items"])
+    # Never emailed, then pulled back: nothing to tell by email.
+    assert all(i["id"] not in ids[:2] for a in c.get("/api/v1/work/notices", headers=RL).json()["items"] for i in a["items"])

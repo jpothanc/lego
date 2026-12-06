@@ -19,7 +19,8 @@ from app.db.engine import Database
 from app.db.tables import (app_user, application, initiative, initiative_item, initiative_owner,
                            initiative_schema, risk, risk_application, risk_initiative, status, team,
                            work_priority, work_reminder, work_update)
-from app.security.permissions import ROLE_RISK_MEMBER
+from app.security.permissions import ROLE_CREW, ROLE_RISK_MEMBER
+from app.security import roles as levels
 from app.security.principal import Principal
 from app.services import audit, streams
 from app.services.inbox import notify
@@ -111,10 +112,10 @@ class InitiativeService:
         return any((o or "").lower() == p.user_id.lower() for o in owners)
 
     def _can_drive(self, p: Principal, r: dict) -> bool:
-        """Leads manage; assignees drive day-to-day (prioritise / complete)."""
-        from app.services.initiative_data import can_define
+        """Leads and the stream's risk team edit; assignees drive day-to-day (prioritise / complete)."""
+        from app.services.initiative_data import can_edit
         with self.db.read() as conn:
-            return can_define(conn, p, r["id"]) or self._is_owner(r, p)
+            return can_edit(conn, p, r["id"]) or self._is_owner(r, p)
 
     def _owners_of(self, conn, iid: int) -> list[str]:
         return [r[0] for r in conn.execute(
@@ -164,18 +165,18 @@ class InitiativeService:
             if uid in seen:
                 continue
             seen.add(uid)
-            row = conn.execute(select(app_user.c.user_id, app_user.c.role, app_user.c.active).where(
-                func.lower(app_user.c.user_id) == uid)).first()
-            if not row or not row[2]:
+            row = conn.execute(select(app_user.c.user_id, app_user.c.role, app_user.c.active, app_user.c.extra_roles).where(
+                func.lower(app_user.c.user_id) == uid)).mappings().first()
+            if not row or not row["active"]:
                 errs.append(field_error("owners", "Choose active Risk team people"))
                 continue
-            if row[1] != ROLE_RISK_MEMBER:
+            if not {ROLE_RISK_MEMBER, ROLE_CREW} & set(levels.of(row)):
                 errs.append(field_error("owners", "Assignees must be Risk team"))
                 continue
             if seats is not None and uid not in seats:
-                errs.append(field_error("owners", "%s isn't in this initiative's stream" % row[0]))
+                errs.append(field_error("owners", "%s isn't in this initiative's stream" % row["user_id"]))
                 continue
-            out.append(row[0])
+            out.append(row["user_id"])
         return out
 
     @staticmethod
@@ -280,7 +281,7 @@ class InitiativeService:
             func.lower(app_user.c.user_id).in_([o.lower() for o in owners])))}
 
     def _row(self, r: dict, counts: dict | None = None, *, owners: list[dict] | None = None,
-             mine: bool = False, can_manage: bool = False, can_complete: bool | None = None,
+             mine: bool = False, can_manage: bool = False, can_edit: bool = False, can_complete: bool | None = None,
              complete_blocked_reason: str | None = None) -> dict:
         pr = int(r["priority"] or 2)
         c = (counts or {}).get(r["id"], {})
@@ -298,10 +299,11 @@ class InitiativeService:
             "owner_name": first["display_name"] if first else None,
             "mine": mine,
             "sort_order": int(r["sort_order"] or 0), "stream_id": r["stream_id"],
-            "can_manage": can_manage, "can_complete": can_complete, "complete_blocked_reason": complete_blocked_reason,
+            "can_manage": can_manage, "can_edit": can_edit or can_manage, "can_complete": can_complete, "complete_blocked_reason": complete_blocked_reason,
             "open_count": int(c.get("open", 0)), "overdue_count": int(c.get("overdue", 0)),
             "total_count": int(c.get("total", 0)),
             "archived_at": _iso(r.get("archived_at")), "archived_by": r.get("archived_by"),
+            "created_at": _iso(r.get("created_at")), "created_by": r.get("created_by"),
             "updated_at": _iso(r["updated_at"]), "updated_by": r["updated_by"], "version": r["version"],
         }
 
@@ -321,7 +323,21 @@ class InitiativeService:
                 initiative_item.c.initiative_id.in_(shared)).distinct()
             outside = {i for i, sid in conn.execute(q).all() if sid not in led}
         define = {r["id"]: admin or (bool(led) and (r["stream_id"] in led if r["stream_id"] is not None else r["id"] not in outside)) for r in rows}
-        gate = [r["id"] for r in rows if (r.get("status") or "active") != "complete" and (define[r["id"]] or any(
+        # The stream's risk team edits details too (not columns, templates or deleting).
+        team = streams.ids(conn, p) if p.is_risk_member and not p.restricted else set()
+        edit = dict(define)
+        if team:
+            shared_t = [r["id"] for r in rows if r["stream_id"] is None and not define[r["id"]]]
+            out_t: set[int] = set()
+            if shared_t:
+                q = select(initiative_item.c.initiative_id, func.coalesce(application.c.stream_id, initiative_item.c.stream_id)).select_from(
+                    initiative_item.outerjoin(application, application.c.id == initiative_item.c.application_id)).where(
+                    initiative_item.c.initiative_id.in_(shared_t)).distinct()
+                out_t = {i for i, sid in conn.execute(q).all() if sid not in team}
+            for r in rows:
+                if not edit[r["id"]]:
+                    edit[r["id"]] = r["stream_id"] in team if r["stream_id"] is not None else r["id"] not in out_t
+        gate = [r["id"] for r in rows if (r.get("status") or "active") != "complete" and (edit[r["id"]] or any(
             (o or "").lower() == p.user_id.lower() for o in omap.get(r["id"], [])))]
         gates = self._complete_gates(conn, gate)
         for r in rows:
@@ -329,7 +345,7 @@ class InitiativeService:
             ok, reason = gates.get(r["id"], (None, None))
             people = [{"user_id": u, "display_name": names.get(u.lower(), u)} for u in r["owners"]]
             out.append(self._row(r, counts, owners=people, mine=self._is_owner(r, p), can_manage=define[r["id"]],
-                                 can_complete=ok, complete_blocked_reason=reason))
+                                 can_edit=edit[r["id"]], can_complete=ok, complete_blocked_reason=reason))
         return out
 
     def _counts(self, conn, ids: list[int], p: Principal) -> dict[int, dict]:
@@ -516,23 +532,47 @@ class InitiativeService:
                         "days_to_due": (due - t0).days if due else None,
                     })
             # Data rows the caller may see, so a card isn't "empty" when its work is rows rather than risks.
-            from app.services.explorer import STAGES, latest_work, stage_of
+            from app.services.explorer import STAGES, late, latest_work, stage_of
             from app.services.initiative_data import InitiativeData
             data = InitiativeData(self.db)
             sc = data._scope(p)
             q = select(initiative_item.c.initiative_id, initiative_item.c.id, initiative_item.c.application_id,
-                       initiative_item.c.status).select_from(data._from())
+                       initiative_item.c.status, initiative_item.c.due_date, initiative_item.c.updated_at,
+                       application.c.crew).select_from(data._from())
             works = latest_work(conn)
             nrows: dict[int, dict] = {}
-            for iid, rid, aid, st in conn.execute(q if sc is None else q.where(sc)):
-                x, k = nrows.setdefault(iid, {}), stage_of(st, works.get((rid, aid)))
+            # The facts on each card: how many rows have a SWCI, how many SWCIs, crews, what's late, what's next.
+            facts: dict[int, dict] = {}
+            for iid, rid, aid, st, due, upd, crew in conn.execute(q if sc is None else q.where(sc)):
+                w = works.get((rid, aid))
+                x, k = nrows.setdefault(iid, {}), stage_of(st, w)
                 x[k] = x.get(k, 0) + 1
+                due = w["due_date"] if w and w["state"] == "open" else due      # the priority's date while it is open, as Explorer
+                f = facts.setdefault(iid, {"with": 0, "apps": set(), "crews": set(), "overdue": 0, "next": None, "last": None})
+                if aid:
+                    f["with"] += 1
+                    f["apps"].add(aid)
+                if crew:
+                    f["crews"].add(crew)
+                if late(k, due, t0):
+                    f["overdue"] += 1
+                elif due and k not in ("done", "signoff", "verify") and (f["next"] is None or due < f["next"]):
+                    f["next"] = due
+                if upd and (f["last"] is None or upd > f["last"]):
+                    f["last"] = upd
             decorated = self._decorate(conn, p, rows, counts)
             items = []
             for d in decorated:
                 d["risks"] = risks_by.get(d["id"], [])
                 x = nrows.get(d["id"], {})
                 d["rows"] = {"total": sum(x.values()), **{k: x.get(k, 0) for k in STAGES}}
+                f = facts.get(d["id"])
+                d["facts"] = {
+                    "swci_rows": f["with"] if f else 0, "swcis": len(f["apps"]) if f else 0,
+                    "no_swci": (d["rows"]["total"] - f["with"]) if f else 0, "crews": len(f["crews"]) if f else 0,
+                    "overdue": f["overdue"] if f else 0, "next_due": _date(f["next"]) if f else None,
+                    "last_activity": _iso(f["last"]) if f else None,
+                }
                 items.append(d)
             return {"items": self._sort_for(p, items), "as_of": t0.isoformat()}
 
@@ -668,11 +708,11 @@ class InitiativeService:
         payload, email, sent = {k: v for k, v in payload.items() if k != "email"}, payload.get("email"), []
         with self.db.begin() as conn:
             cur = self._load(conn, iid)
-            from app.services.initiative_data import can_define
-            lead = can_define(conn, p, iid)
+            from app.services.initiative_data import can_edit
+            lead = can_edit(conn, p, iid)
             owner_only = self._is_owner(cur, p) and not lead
             if not lead and not owner_only:
-                raise Forbidden("Only admins, stream leads, risk leads or an assignee can update this initiative.")
+                raise Forbidden("Only admins, stream leads, the risk team or an assignee can update this initiative.")
             # Assignees may not reassign or redefine the initiative — only leads set owners / meta.
             if owner_only:
                 allowed = {k: payload[k] for k in ("note", "version") if k in payload}
@@ -742,9 +782,11 @@ class InitiativeService:
         return self.get(p, iid)
 
     def reopen(self, p: Principal, iid: int, payload: dict | None = None) -> dict:
-        self._can_manage(p, iid)
+        from app.services.initiative_data import can_edit
         payload = payload or {}
         with self.db.begin() as conn:
+            if not can_edit(conn, p, iid):
+                raise Forbidden("Only admins, stream leads and the risk team can reopen this initiative.")
             cur = self._load(conn, iid)
             if (cur.get("status") or "active") == "active":
                 return self.get(p, iid)

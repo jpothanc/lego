@@ -15,7 +15,7 @@ from sqlalchemy import func, or_, select, update
 
 from app.core.context import today, utcnow
 from app.core.errors import Conflict, Forbidden, NotFound, ValidationFailed, field_error
-from app.db.tables import app_user, initiative, initiative_item, initiative_owner, mail_queue
+from app.db.tables import app_user, initiative, initiative_item, initiative_owner, mail_queue, work_update
 from app.security.principal import Principal
 from app.services import audit, streams
 from app.services.email_brand import LOGO_CID, _mini_table, _shell, esc, lego_mark_png, logo_src
@@ -28,8 +28,9 @@ SETTLE_S = 15               # wait this long, so a bulk assignment becomes one e
 MAX_ATTEMPTS, RETRY_MIN, STALE_H, STUCK_MIN = 5, 5, 24, 15
 PRIORITY = {1: "Critical", 2: "High", 3: "Medium", 4: "Low"}
 STALE, STUCK = "Not sent within a day", "Interrupted while sending; it may have been delivered."
-LABELS = {"initiative": "Initiative assigned", "work": "Items prioritised", "moved": "Date changed", "reminder": "Reminder",
-          "manual": "Sent by hand", "report": "Report", "risk": "Risk notification", "test": "Test"}
+LABELS = {"initiative": "Initiative assigned", "work": "Items prioritised", "moved": "Date changed", "chase": "Chased", "notice": "Changes emailed", "reminder": "Reminder",
+          "manual": "Sent by hand", "report": "Report", "risk": "Risk notification", "test": "Test", "escalation": "Escalated", "alert": "Alert"}
+SAID = {"chase": "chased", "alert": "alerted"}       # mail kind -> the history entry holding the sender's note
 EMAIL_RE = re.compile(r"[^@\s,;<>]+@[^@\s,;<>]+")
 
 
@@ -224,7 +225,7 @@ class Mailer:
                            "status": r["status"], "actor": r["actor"], "actor_name": "Lego" if r["actor"].startswith("system") else names.get(r["actor"].lower(), r["actor"]),
                            "at": r["at"].isoformat() + "Z", "created_at": r["created_at"].isoformat() + "Z", "detail": r["detail"],
                            "attempts": r["attempts"] if r["attempts"] < 99 else 1,
-                           "can_retry": r["status"] == "failed" and r["kind"] in ("initiative", "work", "moved")} for r in rows]}
+                           "can_retry": r["status"] == "failed" and r["kind"] in ("initiative", "work", "moved", "chase")} for r in rows]}
 
     def sent_mail(self, p: Principal, mid: int) -> dict:
         """One email as it was sent, and its history from the append-only audit."""
@@ -246,7 +247,7 @@ class Mailer:
         p.require("admin.meta")
         now = utcnow()
         with self.db.begin() as conn:
-            n = conn.execute(update(mail_queue).where(mail_queue.c.id == mid, mail_queue.c.status == "failed", mail_queue.c.kind.in_(("initiative", "work", "moved")))
+            n = conn.execute(update(mail_queue).where(mail_queue.c.id == mid, mail_queue.c.status == "failed", mail_queue.c.kind.in_(("initiative", "work", "moved", "chase")))
                              .values(status="queued", attempts=0, created_at=now, at=now, detail=None)).rowcount
             if not n:
                 raise Conflict("That email isn't waiting to be retried.")
@@ -310,11 +311,16 @@ class Mailer:
 
     def _build(self, s: dict, kind: str, to: str, refs: list[int], actor: str) -> dict | None:
         with self.db.read() as conn:
-            by = conn.execute(select(app_user.c.display_name).where(func.lower(app_user.c.user_id) == actor)).scalar() or actor
+            by = None if actor.startswith("system") else (
+                conn.execute(select(app_user.c.display_name).where(func.lower(app_user.c.user_id) == actor)).scalar() or actor)
             if kind == "initiative":
                 xs = [x for i in range(0, len(refs), 500) for x in self._inis(conn, refs[i:i + 500])
                       if x["open"] and to.lower() in {e.lower() for e in x["people"]}]
                 return initiative_mail(xs, by=by, base=s["base"], preview=False) if xs else None
             rows = self.prio.mail_rows(conn, refs)
-        return self.prio.work_mail(rows, kind, base=s["base"], preview=False, by=by) if rows else None
+            # A chase or an alert carries the sender's note: the newest one they wrote on these items.
+            said = conn.execute(select(work_update.c.comment).where(
+                work_update.c.priority_id.in_(refs[:900] or [-1]), work_update.c.action == SAID[kind], func.lower(work_update.c.actor) == actor,
+                work_update.c.comment.isnot(None)).order_by(work_update.c.id.desc()).limit(1)).scalar() if kind in SAID and by else None
+        return self.prio.work_mail(rows, kind, base=s["base"], preview=False, by=by, said=said) if rows else None
 

@@ -28,21 +28,24 @@ def test_one_status_through_the_life_cycle(w):  # noqa: F811
         assert grid["items"][0]["stage"] == stage and grid["stages"][stage] == 1 and board[stage] == 1
         return e
     at("not_started")
-    for st, stage in (("in_progress", "in_progress"), ("blocked", "blocked"), ("affirmed", "signoff")):
+    # Reported finished: straight to the Risk team's Verify queue (no separate sign-off).
+    for st, stage in (("in_progress", "in_progress"), ("blocked", "blocked"), ("affirmed", "verify")):
         _do(w, iid, "report", {"status": st, "comment": "c " + st}, SW)
         e = at(stage)
         assert e["last_comment"] == "c " + st
-    assert e["can_sign"] and not e["overdue"]
-    _do(w, iid, "sign-off", {"accept": False, "comment": "again"}, RL)
+    assert e["can_verify"] and not e["can_sign"] and not e["overdue"]
+    _do(w, iid, "external", {"status": "open", "note": "still open there"}, RL)
     at("in_progress")
     _do(w, iid, "report", {"status": "completed"}, SW)
-    _do(w, iid, "sign-off", {"accept": True}, RL)
     e = at("verify")
     assert e["can_verify"] and not e["can_complete"]
+    _do(w, iid, "external", {"status": "closed", "note": "ticket closed"}, RL)     # closed externally: done
+    at("done")
+    # Closed by mistake: back to Verify, then closed again.
+    v = c.get("/api/v1/work/items/%d" % iid, headers=RL).json()["version"]
+    assert c.post("/api/v1/work/items/%d/undo-verify" % iid, headers=RL, json={"version": v, "reason": "wrong row"}).status_code == 200
+    at("verify")
     _do(w, iid, "external", {"status": "closed", "note": "ticket closed"}, RL)
-    e = at("verify")
-    assert e["can_complete"] and e["external_status"] == "closed"
-    _do(w, iid, "complete", {}, RL)
     at("done")
     # Re-opened by hand: it can be prioritised again, with nothing left from before.
     it = c.get(w["I"] + "/items").json()["items"][0]
@@ -54,7 +57,8 @@ def test_one_status_through_the_life_cycle(w):  # noqa: F811
 def test_closed_not_needed_counts_as_done(w):  # noqa: F811
     iid = _prio(w).json()["ids"][1]
     _do(w, iid, "report", {"status": "closed", "comment": "gone"}, SW)
-    _do(w, iid, "sign-off", {"accept": True}, RL)
+    assert _row(w["c"], RL)["stage"] == "verify"                                 # the Risk team confirms it too
+    _do(w, iid, "external", {"status": "closed", "note": "not needed: confirmed"}, RL)
     e = _row(w["c"], RL)
     assert e["stage"] == "done" and e["status"] == "closed"
 

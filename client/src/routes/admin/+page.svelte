@@ -16,6 +16,7 @@
   import TeamsAdmin from '$lib/components/TeamsAdmin.svelte';
   import ArchiveAdmin from '$lib/components/ArchiveAdmin.svelte';
   import AuditLog from '$lib/components/AuditLog.svelte';
+  import UsageAdmin from '$lib/components/UsageAdmin.svelte';
   import NotificationsAdmin from '$lib/components/NotificationsAdmin.svelte';
   import EmailGroupsAdmin from '$lib/components/EmailGroupsAdmin.svelte';
   import DataGrid from '$lib/components/DataGrid.svelte';
@@ -23,7 +24,7 @@
   import EmailAdmin from '$lib/components/EmailAdmin.svelte';
   import type { GridColumn } from '$lib/grid';
   import type { Transition } from '$lib/types';
-  import { can, reloadMeta, session } from '$lib/session.svelte';
+  import { can, managesUsers, reloadMeta, session } from '$lib/session.svelte';
   import { toast } from '$lib/toast.svelte';
   import type { DataType, FieldDef } from '$lib/types';
 
@@ -32,12 +33,14 @@
     ...(can('admin.meta') ? [['lists', 'Value lists'], ...(risksOn() ? [['fields', 'Custom fields'], ['lifecycle', 'Lifecycle']] : []),
       ['email', 'Email'], ['email-groups', 'Email groups'], ...(risksOn() ? [['notifications', 'Risk notifications']] : [])] : []),
     ...(!risksOn() ? [] : can('application.write') ? [['swcis', 'SWCIs']] : []),
-    ...(can('admin.users') ? [['users', 'Users & access'], ['teams', 'Streams']] : session.me?.leads_stream && !risksOn() ? [['mystreams', 'My streams']] : []),
+    ...(can('admin.users') ? [['users', 'Users & access'], ['teams', 'Streams']]
+      : [...(managesUsers() ? [['users', 'Users & access']] : []), ...(session.me?.leads_stream && !risksOn() ? [['mystreams', 'My streams']] : [])]),
     ...(can('admin.archive') && risksOn() ? [['archive', 'Archive']] : []),
+    ...(can('admin.users') ? [['usage', 'Usage']] : []),
     ...(can('admin.audit') ? [['audit', 'Audit log']] : []),
     ...(can('admin.meta') ? [['settings', 'Settings']] : [])
   ] as [string, string][]);
-  const TICON: Record<string, string> = { swcis: 'apps', lists: 'list', fields: 'columns', lifecycle: 'refresh', email: 'mail', 'email-groups': 'inbox', notifications: 'bell', users: 'user', teams: 'team', mystreams: 'team', archive: 'history', audit: 'shield', settings: 'settings' };
+  const TICON: Record<string, string> = { swcis: 'apps', lists: 'list', fields: 'columns', lifecycle: 'refresh', email: 'mail', 'email-groups': 'inbox', notifications: 'bell', users: 'user', teams: 'team', mystreams: 'team', archive: 'history', audit: 'shield', usage: 'eye', settings: 'settings' };
   const tab = $derived(page.url.searchParams.get('tab') || TABS[0]?.[0] || 'lists');
   const meta = $derived(session.meta!);
   const TYPES: DataType[] = ['text', 'number', 'date', 'boolean', 'dropdown', 'multiselect', 'url', 'user'];
@@ -116,7 +119,7 @@
   ];
 </script>
 
-<div class="page">
+<div class="page dense">
   <div class="page-head">
     <div><h1>Administration</h1><div class="sub">{risksOn() ? 'Configure what a risk is. Changes' : 'SWCIs, people and settings. Changes'} apply immediately everywhere, and are audited.</div></div>
   </div>
@@ -131,6 +134,9 @@
     {#if tab === 'swcis' && (can('application.write') || session.me?.leads_stream)}
       <SwciContacts />
 
+    {:else if tab === 'usage' && can('admin.users')}
+      <UsageAdmin />
+
     {:else if tab === 'audit' && can('admin.audit')}
       <AuditLog />
 
@@ -140,7 +146,7 @@
     {:else if tab === 'teams' && can('admin.users')}
       <TeamsAdmin />
 
-    {:else if tab === 'users' && can('admin.users')}
+    {:else if tab === 'users' && managesUsers()}
       <UsersAdmin />
 
     {:else if tab === 'lists' && can('admin.meta')}
@@ -272,9 +278,6 @@
 
 
 <style>
-  .tabs { display: flex; gap: 2px; margin-bottom: 12px; border-bottom: 1px solid var(--border-1); }
-  .tabs button { padding: 8px 14px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text-3); font: inherit; font-weight: 500; cursor: pointer; }
-  .tabs button.on { color: var(--text-1); border-bottom-color: var(--accent); }
   .tight { padding-top: 6px; }
   .flags { display: flex; gap: 4px; flex-wrap: wrap; }
   .newtr { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }

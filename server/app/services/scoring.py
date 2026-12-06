@@ -174,8 +174,35 @@ def item(due: date, assigned: Event, events: list[Event], as_of: date, *, ended:
             why.append("%s without an update" % _n(silent + QUIET))
         if late_block:
             why.append("blocked only after the date")
-    return {"finished": reported.isoformat() if reported else None, "late": late, "returns": returns, "paused": paused, "why": why,
+    # The risk team had to chase it (shown on the scorecard; it does not change the score's weights).
+    chased = sum(1 for e in ev if e.action == "chased")
+    if chased:
+        why.append("chased %s" % ("once" if chased == 1 else "%d times" % chased))
+    return {"finished": reported.isoformat() if reported else None, "late": late, "returns": returns, "paused": paused, "why": why, "chased": chased,
             "on_time": on_time, "right": right, "response": response, "current": current, "left": 1.0 if reported else on_time}
+
+
+# ── recognition ──────────────────────────────────────────────────────
+
+IMPROVED = 10                   # points up on the period before, at least, to be "most improved"
+UNIT = {"quarter": "quarter", "half": "half year", "year": "year"}
+
+
+def badges(agg: dict | None, *, kind: str = "quarter", streak: int = 0, chased: int = 0, top: bool = False, improved: bool = False) -> list[dict]:
+    """What a SWCI earned in a period. Only for a real score: never for too few items."""
+    if not agg or agg.get("score") is None:
+        return []
+    unit, out = UNIT[kind], []
+    if top:
+        out.append({"key": "top", "label": "Top of the stream", "hint": "The highest score in its stream this %s" % unit})
+    if improved:
+        out.append({"key": "improved", "label": "Most improved", "hint": "Up the most in its stream on the %s before" % unit})
+    if streak >= 2:
+        out.append({"key": "streak", "label": "%d %ss on time" % (streak, unit) if kind != "half" else "%d half years on time" % streak,
+                    "hint": "Nothing late %d %ss running, this one included" % (streak, unit)})
+    if not agg.get("late") and not chased:
+        out.append({"key": "clean", "label": "Clean sheet", "hint": "Nothing late, and never chased"})
+    return out
 
 
 # ── many items ───────────────────────────────────────────────────────

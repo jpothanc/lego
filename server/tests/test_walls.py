@@ -46,6 +46,8 @@ def w(client, db):
 
 def _routes(c):
     for path, ops in c.get("/openapi.json").json()["paths"].items():
+        if path == "/api/v1/events":         # a stream that never ends; it carries only the caller's own notices (test_live.py)
+            continue
         for m in ops:
             yield m, path
 

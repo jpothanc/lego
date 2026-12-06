@@ -39,8 +39,16 @@ class Database:
 
     @contextmanager
     def begin(self) -> Iterator[Connection]:
+        """A transaction. Live updates queued in it (services/live.py) go out only after it commits."""
+        from app.services import live
+        pending: list = []
         with self.engine.begin() as conn:
-            yield conn
+            live.take(conn)                   # pooled connections keep .info: start clean
+            try:
+                yield conn
+            finally:
+                pending = live.take(conn)     # taken on rollback too, so they are dropped, not sent later
+        live.deliver(pending)                 # reached only when the commit succeeded
 
     @contextmanager
     def read(self) -> Iterator[Connection]:

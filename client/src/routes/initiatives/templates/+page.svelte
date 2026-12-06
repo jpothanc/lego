@@ -52,7 +52,7 @@
   }
 </script>
 
-<div class="page">
+<div class="page dense">
   <a class="small back" href="/initiatives"><Icon name="arrowLeft" size={13} />Initiatives</a>
   <div class="page-head">
     <div><h1>Schema templates</h1><div class="sub">Reusable sets of columns. An initiative gets its own copy, so editing a template never changes live data.</div></div>

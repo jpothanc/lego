@@ -11,11 +11,14 @@
   import PrioritiseDialog, { type PrioItem } from '$lib/components/PrioritiseDialog.svelte';
   import FilterMenu from '$lib/components/FilterMenu.svelte';
   import Icon from '$lib/components/Icon.svelte';
+  import AlertDialog from '$lib/components/AlertDialog.svelte';
   import Modal from '$lib/components/Modal.svelte';
   import SearchBox from '$lib/components/SearchBox.svelte';
   import Select from '$lib/components/Select.svelte';
   import WorkItemDialog from '$lib/components/WorkItemDialog.svelte';
+  import VerifyDialog from '$lib/components/VerifyDialog.svelte';
   import { askConfirm } from '$lib/confirm.svelte';
+  import { crewFilterOptions, crewFits } from '$lib/crews.svelte';
   import { join, lastRows, rowsOf, STAGE, STAGES, type Row, type Rows } from '$lib/explorer';
   import { ago, fmtDate } from '$lib/format';
   import type { GridColumn } from '$lib/grid';
@@ -47,7 +50,7 @@
   // ── filters ──────────────────────────────────────────────────────────
   const sp = $derived(page.url.searchParams);
   const list = (k: string) => (sp.get(k) ?? '').split(',').filter(Boolean);
-  const f = $derived({ ini: list('ini'), swci: list('swci'), owner: list('owner'), stream: list('stream'), stage: sp.get('stage') ?? '', due: sp.get('due') ?? '', q: sp.get('q') ?? '' });
+  const f = $derived({ ini: list('ini'), swci: list('swci'), owner: list('owner'), stream: list('stream'), crew: list('crew'), stage: sp.get('stage') ?? '', due: sp.get('due') ?? '', q: sp.get('q') ?? '' });
   function set(k: string, v: string[] | string) {
     const p = new URLSearchParams(sp), s = Array.isArray(v) ? v.join(',') : v;
     if (s) p.set(k, s); else p.delete(k);
@@ -57,7 +60,7 @@
   $effect(() => { q = f.q; });
   let qt: ReturnType<typeof setTimeout>;
   function typed() { clearTimeout(qt); qt = setTimeout(() => set('q', q.trim()), 200); }
-  const any = $derived(!!(f.ini.length || f.swci.length || f.owner.length || f.stream.length || f.stage || f.due || f.q));
+  const any = $derived(!!(f.ini.length || f.swci.length || f.owner.length || f.stream.length || f.crew.length || f.stage || f.due || f.q));
   const DUE = [{ value: '7', label: 'Next 7 days' }, { value: '14', label: 'Next 2 weeks' }, { value: '21', label: 'Next 3 weeks' }, { value: '30', label: 'Next 30 days' }];
 
   const opt = (pairs: [string, string][]) => [...new Map(pairs)].map(([value, label]) => ({ value, label })).sort((a, b) => natural(a.label, b.label));
@@ -66,6 +69,7 @@
   const swciOpts = $derived(opt(all.map((r) => [String(r.application.id), `${r.application.swci} ${r.application.name}`])));
   const leadOpts = $derived(opt(all.filter((r) => r.lead).map((r) => [r.lead!, name(r.lead)])));
   const streamOpts = $derived(opt(all.filter((r) => r.stream_id !== null).map((r) => [String(r.stream_id), teamOf(r.stream_id)?.name ?? '?'])));
+  const crewOpts = $derived(crewFilterOptions([...new Map(all.map((r) => [r.application.id, r.application.crew])).values()]));
   const names = $derived(new Map(Object.values(d?.leads ?? {}).flat().map((l) => [l.user_id, l.display_name])));
   function name(u: string | null) { return u ? names.get(u) ?? personName(u) : ''; }
   // Everything but the status, so each status button can show its own count.
@@ -73,9 +77,9 @@
     const words = f.q.toLowerCase().split(/\s+/).filter(Boolean), today = isoIn(0), end = f.due ? isoIn(Number(f.due)) : '';
     return all.filter((r) => (!f.ini.length || f.ini.includes(String(r.initiative.id))) && (!f.swci.length || f.swci.includes(String(r.application.id)))
       && (!f.owner.length || f.owner.includes(r.lead ?? '') || f.owner.includes(d!.leads[r.application.id]?.find((l) => l.is_default)?.user_id ?? ''))
-      && (!f.stream.length || f.stream.includes(String(r.stream_id)))
+      && (!f.stream.length || f.stream.includes(String(r.stream_id))) && crewFits(f.crew, r.application.crew)
       && (!end || (!!r.due_date && r.due_date >= today && r.due_date <= end))
-      && (!words.length || (() => { const t = `${r.application.swci} ${r.application.name} ${r.initiative.name} ${r.item} ${r.detail} ${name(r.lead)} ${r.last_comment ?? ''} ${Object.values(r.attributes).join(' ')}`.toLowerCase(); return words.every((w) => t.includes(w)); })()));
+      && (!words.length || (() => { const t = `${r.application.swci} ${r.application.name} ${r.application.crew ?? ''} ${r.initiative.name} ${r.item} ${r.detail} ${name(r.lead)} ${r.last_comment ?? ''} ${Object.values(r.attributes).join(' ')}`.toLowerCase(); return words.every((w) => t.includes(w)); })()));
   });
   const fits = (r: Row, s: string) => !s || (s === 'overdue' ? r.overdue : r.stage === s);
   // Usually one status; a link can ask for several ("not done" = not prioritised or not started).
@@ -99,6 +103,7 @@
     ...(one ? extra.slice(1).map((c): GridColumn<Row> => ({ key: 'a.' + c.key, label: c.label, width: c.type === 'number' ? 100 : 140, align: c.type === 'number' ? 'right' : undefined, value: (r) => r.attributes[c.key!], text: (r) => show(r.attributes[c.key!], c.type) }))
       : [{ key: 'detail', label: 'Details', width: 210 }, { key: 'initiative', label: 'Initiative', width: 200, value: (r: Row) => r.initiative.name, text: (r: Row) => r.initiative.name }]),
     { key: 'lead', label: 'Lead', width: 130, value: (r) => name(r.lead), text: (r) => name(r.lead) },
+    { key: 'crew', label: 'Crew', width: 110, value: (r) => r.application.crew ?? '', text: (r) => r.application.crew ?? '' },
     { key: 'due_date', label: 'Due', width: 115 },
     { key: 'rank', label: 'Priority', width: 85, align: 'right' },
     { key: 'last_comment', label: 'Latest note', width: 230 },
@@ -138,27 +143,23 @@
     await each(e.rows, (r) => r.item, (r) => api.patch(`/api/v1/work/items/${r.work_id}`, { version: r.work_version, ...(e.due ? { due_date: e.due } : {}), ...(e.lead ? { assignee: e.lead } : {}) }),
       (n) => `${n} item${n === 1 ? '' : 's'} changed`);
   }
-  let alert = $state<null | { msg: string }>(null);
-  async function sendAlert() {
-    busy = true;
-    try {
-      const r = await api.post<{ notified: string[] }>('/api/v1/work/alert', { application_ids: byApp(canEdit).map(([a]) => a), message: alert!.msg || undefined });
-      toast(r.notified.length ? `Alert sent to ${r.notified.map(name).join(', ')}` : 'No one to alert: no active lead', r.notified.length ? 'ok' : 'error', 4500);
-      alert = null; selected = []; refreshInbox();
-    } catch (e) { toast(why(e), 'error', 6000); } finally { busy = false; }
-  }
+  // Alert the leads of the SWCIs of these rows (open work only): in Lego, and by email if chosen.
+  const alertOk = (r: Row) => r.can_manage && ['not_started', 'in_progress', 'blocked'].includes(r.stage);
+  let alerting = $state<{ apps: { id: number; swci: string }[]; items: number[] } | null>(null);
+  const alertFor = (rs: Row[]) => { const xs = rs.filter(alertOk); alerting = { apps: byApp(xs).map(([id, ys]) => ({ id, swci: ys[0].application.swci })), items: xs.map((r) => r.work_id!) }; };
   async function signOff() {
     const rs = canSign;
     if (!await askConfirm({ title: 'Accept for verify', message: `Accept ${rs.length} item${rs.length === 1 ? '' : 's'} into Verify?`, detail: rs.slice(0, 8).map((r) => `${r.application.swci} ${r.item}`).join(', ') + (rs.length > 8 ? '…' : ''), tone: 'warn', confirmLabel: 'Accept' })) return;
     await each(rs, (r) => r.item, (r) => api.post(`/api/v1/work/items/${r.work_id}/sign-off`, { version: r.work_version, accept: true }), (n) => `${n} accepted for verify`);
   }
-  async function setExternal(st: 'open' | 'closed') {
-    const rs = canVerify;
-    const note = st === 'open' ? window.prompt('Why is it still open externally? (required)') : window.prompt('Note / ticket ref (optional)') ?? '';
-    if (st === 'open' && (note === null || !note.trim())) return;
-    if (note === null) return;
-    await each(rs, (r) => r.item, (r) => api.post(`/api/v1/work/items/${r.work_id}/external`, { version: r.work_version, status: st, note: note.trim() || undefined }),
-      (n) => st === 'closed' ? `${n} marked external closed` : `${n} sent back (external open)`);
+  // External check: closed there means done, in one step; still open goes back to the SWCI lead with a reason.
+  let verifyAsk = $state<null | 'open' | 'closed'>(null);
+  async function setExternal(note: string) {
+    const st = verifyAsk, rs = canVerify;
+    if (!st) return;
+    await each(rs, (r) => r.item, (r) => api.post(`/api/v1/work/items/${r.work_id}/external`, { version: r.work_version, status: st, note: note || undefined }),
+      (n) => st === 'closed' ? `${n} closed externally: done` : `${n} sent back (still open externally)`);
+    verifyAsk = null;
   }
   async function markComplete() {
     const rs = canComplete;
@@ -176,13 +177,16 @@
     api.get<Schema>(`/api/v1/initiatives/${r.initiative.id}/schema`).then((s) => (infoCols = s.columns.filter((c) => c.active))).catch(() => {});
   }
   function rowMenu(r: Row) {
+    const xs = (selected.includes(r.id) ? sel : [r]).filter(alertOk);
+    const n = byApp(xs).length;
     return [{ label: 'Open', act: () => open(r) },
       ...(r.can_manage && r.stage === 'unprioritised' ? [{ label: 'Prioritise…', act: () => openPrio([r]) }] : []),
+      ...(r.can_manage ? [{ label: n > 1 ? `Send alert to ${n} SWCIs…` : `Send alert to ${r.application.swci}…`, icon: 'bell', disabled: !n, hint: n ? undefined : 'Not open work', act: () => alertFor(xs) }] : []),
       { label: `Open ${r.application.swci}`, act: () => { goto('/work/' + r.application.id); } }, { label: 'Open initiative', act: () => { goto('/initiatives/' + r.initiative.id); } }];
   }
 </script>
 
-<div class="page">
+<div class="page dense">
   <div class="page-head"><div><h1>Explorer</h1><div class="sub">Every item across all initiatives. Select rows to prioritise them, change the date, alert the lead or sign off.</div></div></div>
 
   {#if error && !d}<div class="card empty"><strong>Couldn't load the items</strong>{error}<br /><br /><button class="btn sm" onclick={load}>Retry</button></div>
@@ -192,6 +196,7 @@
       <div class="find"><SearchBox bind:value={q} placeholder="Find an item, SWCI, lead, value…" ariaLabel="Find" oninput={typed} /></div>
       <FilterMenu label="Initiative" selected={f.ini} options={iniOpts} onchange={(v) => set('ini', v)} />
       <FilterMenu label="SWCI" selected={f.swci} options={swciOpts} onchange={(v) => set('swci', v)} />
+      {#if crewOpts.length > 1 || f.crew.length}<FilterMenu label="Crew" selected={f.crew} options={crewOpts} onchange={(v) => set('crew', v)} />{/if}
       <FilterMenu label="Lead" selected={f.owner} options={leadOpts} onchange={(v) => set('owner', v)} />
       {#if streamOpts.length > 1}<FilterMenu label="Stream" selected={f.stream} options={streamOpts} onchange={(v) => set('stream', v)} />{/if}
       <div class="due"><Select size="sm" value={f.due || null} clearable placeholder="Any due date" label="Due" options={DUE} onchange={(v) => set('due', v ?? '')} /></div>
@@ -215,11 +220,11 @@
           {#if sel.length}
             {#if canPrio.length}<button class="btn sm primary" disabled={busy} onclick={() => openPrio(canPrio)}>Prioritise {canPrio.length}</button>{/if}
             {#if canSign.length}<button class="btn sm primary" disabled={busy} onclick={signOff}><Icon name="check" size={13} />Accept {canSign.length}</button>{/if}
-            {#if canVerify.length}<button class="btn sm" disabled={busy} onclick={() => setExternal('open')}>External open · {canVerify.length}</button>
-              <button class="btn sm" disabled={busy} onclick={() => setExternal('closed')}>External closed · {canVerify.length}</button>{/if}
+            {#if canVerify.length}<button class="btn sm" disabled={busy} onclick={() => (verifyAsk = 'open')}>Still open · {canVerify.length}</button>
+              <button class="btn sm primary" disabled={busy} onclick={() => (verifyAsk = 'closed')}><Icon name="check" size={13} />Close externally · {canVerify.length}</button>{/if}
             {#if canComplete.length}<button class="btn sm primary" disabled={busy} onclick={markComplete}><Icon name="check" size={13} />Mark complete {canComplete.length}</button>{/if}
             {#if canEdit.length}<button class="btn sm" disabled={busy} onclick={() => (edit = { rows: canEdit, due: '', lead: null })}><Icon name="edit" size={13} />Date or lead · {canEdit.length}</button>
-              <button class="btn sm" disabled={busy} onclick={() => (alert = { msg: '' })}><Icon name="bell" size={13} />Send alert</button>{/if}
+              <button class="btn sm primary" disabled={busy} onclick={() => alertFor(canEdit)}><Icon name="bell" size={13} />Send alert</button>{/if}
             {#if !canPrio.length && !canSign.length && !canVerify.length && !canComplete.length && !canEdit.length}<span class="muted small">{sel.length} selected · nothing to do on these</span>{/if}
           {/if}
         {/snippet}
@@ -250,13 +255,7 @@
   </Modal>
 {/if}
 
-{#if alert}
-  <Modal title="Alert the SWCI leads" onclose={() => (alert = null)} width={460}>
-    <p class="small">The leads of {byApp(canEdit).map(([, rs]) => rs[0].application.swci).join(', ')} get one notification in Lego about all their open items there and the next due date.</p>
-    <label class="field">Message (optional)<textarea bind:value={alert.msg} rows="3" maxlength="1000"></textarea></label>
-    {#snippet footer()}<button class="btn" onclick={() => (alert = null)}>Cancel</button><button class="btn primary" disabled={busy} onclick={sendAlert}>Send alert</button>{/snippet}
-  </Modal>
-{/if}
+{#if alerting}<AlertDialog apps={alerting.apps} items={alerting.items} onclose={() => (alerting = null)} ondone={() => { alerting = null; selected = []; }} />{/if}
 
 {#if info}
   <Modal title="{info.application.swci} · {info.initiative.name}" onclose={() => (info = null)} width={520}>
@@ -268,6 +267,7 @@
   </Modal>
 {/if}
 
+{#if verifyAsk}<VerifyDialog mode={verifyAsk} {busy} items={canVerify.map((r) => ({ swci: r.application.swci, label: r.item }))} onconfirm={setExternal} onclose={() => (verifyAsk = null)} />{/if}
 {#if workId !== null}<WorkItemDialog id={workId} onclose={() => (workId = null)} onchanged={reload} />{/if}
 
 <style>

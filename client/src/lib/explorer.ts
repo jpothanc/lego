@@ -21,7 +21,7 @@ export const GROUPS = [
 ];
 
 export interface Row {
-  id: number; initiative: { id: number; name: string; color: string }; application: { id: number; swci: string; name: string }; stream_id: number | null;
+  id: number; initiative: { id: number; name: string; color: string }; application: { id: number; swci: string; name: string; crew?: string | null }; stream_id: number | null;
   item: string; detail: string; attributes: Record<string, any>; lead: string | null; stage: string; status: string | null; overdue: boolean;
   due_date: string | null; row_due: string | null; rank: number | null; note: string | null; last_comment: string | null;
   work_id: number | null; work_version: number | null; can_sign: boolean; can_verify?: boolean; can_complete?: boolean;
@@ -29,7 +29,7 @@ export interface Row {
 }
 export interface Rows { items: Row[]; truncated: boolean; leads: Record<number, Lead[]>; can_manage_any: boolean }
 export type Cell = Record<string, number>;
-export interface TowerSwci { id: number; swci: string; name: string; stream_id: number | null; leads: Lead[]; next_due: string | null; cells: Record<number, Cell>; due?: number[]; due_open?: number[]; fin?: number[] }
+export interface TowerSwci { id: number; swci: string; name: string; stream_id: number | null; crew?: string | null; leads: Lead[]; next_due: string | null; cells: Record<number, Cell>; due?: number[]; due_open?: number[]; fin?: number[] }
 export interface Health { health: 'off' | 'risk' | 'good' | 'done' | 'empty'; label: string; rank: number; reasons: string[]; finished: number; total: number; finished_pct: number; expected_pct: number | null; days_left: number | null }
 export interface Tower { initiatives: { id: number; name: string; color: string; target_date: string | null; total: number; done: number; health?: Health }[]; swcis: TowerSwci[]; truncated: boolean; as_of: string; week?: string }
 
@@ -58,13 +58,13 @@ export function explorerLink(q: Record<string, string | number | undefined | nul
 }
 
 // ── the rows, as the server packs them: each key and each repeated text once ──
-export interface Packed { v: 1; flags: string[]; plain: string[]; initiatives: Record<string, { name: string; color: string }>; applications: Record<string, { swci: string; name: string; stream_id: number | null }>; keys: Record<string, string[]>; rows: any[][]; people: Record<string, string>; leads: Record<string, [string, number][]>; truncated: boolean; can_manage_any: boolean }
+export interface Packed { v: 1; flags: string[]; plain: string[]; initiatives: Record<string, { name: string; color: string }>; applications: Record<string, { swci: string; name: string; stream_id: number | null; crew?: string | null }>; keys: Record<string, string[]>; rows: any[][]; people: Record<string, string>; leads: Record<string, [string, number][]>; truncated: boolean; can_manage_any: boolean }
 const opened = new WeakMap<Packed, Rows>();       // the same answer is only unpacked once
 export function unpack(p: Packed): Rows {
   const have = opened.get(p);
   if (have) return have;
   const inis = new Map(Object.entries(p.initiatives).map(([id, x]) => [Number(id), { id: Number(id), ...x }]));
-  const apps = new Map(Object.entries(p.applications).map(([id, x]) => [Number(id), { id: Number(id), swci: x.swci, name: x.name }]));
+  const apps = new Map(Object.entries(p.applications).map(([id, x]) => [Number(id), { id: Number(id), swci: x.swci, name: x.name, crew: x.crew ?? null }]));
   const items = p.rows.map((x): Row => {
     const keys = p.keys[x[1]] ?? [], attributes: Record<string, any> = {};
     x[3].forEach((v: unknown, n: number) => { if (v !== null && v !== undefined) attributes[keys[n]] = v; });

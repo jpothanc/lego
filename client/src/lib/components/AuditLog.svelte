@@ -17,7 +17,7 @@
 
   interface Change { field: string; old: any; new: any }
   interface Entry {
-    id: number; at: string; actor: string; entity_type: string; entity_kind: string; entity_id: string;
+    id: number; at: string; actor: string; acted_by?: string | null; entity_type: string; entity_kind: string; entity_id: string;
     entity_label: string; href: string | null; action: string; changes: Change[]; reason: string | null;
     correlation_id: string | null; client_ip: string | null; user_agent: string | null;
   }
@@ -115,7 +115,7 @@
 
   const cols = $derived<GridColumn<Entry>[]>([
     { key: 'at', label: 'When', width: 150, text: (e) => fmtDateTime(e.at) },
-    { key: 'actor', label: 'Who', width: 150, text: (e) => personName(e.actor) },
+    { key: 'actor', label: 'Who', width: 210, text: (e) => personName(e.actor) + (e.acted_by ? ` (by ${personName(e.acted_by)})` : '') },
     ...(entityId ? [] : [{ key: 'entity_kind', label: 'Record type', width: 120 } as GridColumn<Entry>,
       { key: 'entity_label', label: 'Record', width: 280 } as GridColumn<Entry>]),
     { key: 'action', label: 'Action', width: 150, text: (e) => ACTION_LABEL[e.action] ?? humanize(e.action) },
@@ -178,7 +178,7 @@
       {#snippet empty()}<strong>No changes recorded{activeFilters ? ' for these filters' : ' yet'}</strong>{/snippet}
       {#snippet cell(e: Entry, c: GridColumn<Entry>)}
         {#if c.key === 'at'}<span title={fmtDateTime(e.at)}>{fmtDateTime(e.at)}</span>
-        {:else if c.key === 'actor'}<span title={e.actor}>{personName(e.actor)}</span>
+        {:else if c.key === 'actor'}<span title={e.acted_by ? `${e.actor}, done by ${e.acted_by} acting for them (View as)` : e.actor}>{personName(e.actor)}{#if e.acted_by}<small class="by"> · by {personName(e.acted_by)}</small>{/if}</span>
         {:else if c.key === 'entity_label'}{#if e.href}<a href={e.href}>{e.entity_label}</a>{:else}{e.entity_label}{/if}
         {:else if c.key === 'action'}<span class="act {tone(e.action)}">{ACTION_LABEL[e.action] ?? humanize(e.action)}</span>
         {:else if c.key === 'changes'}
@@ -214,6 +214,7 @@
       <dt>Record</dt><dd>{#if d.href}<a href={d.href}>{d.entity_label}</a>{:else}{d.entity_label}{/if}</dd>
       <dt>When</dt><dd>{fmtDateTime(d.at)} <span class="muted small">({ago(d.at)})</span></dd>
       <dt>Who</dt><dd>{personName(d.actor)} <span class="muted small mono">{d.actor}</span></dd>
+      {#if d.acted_by}<dt>Done by</dt><dd>{personName(d.acted_by)} <span class="muted small mono">{d.acted_by}</span> <span class="muted small">acting for {personName(d.actor)} (View as)</span></dd>{/if}
       {#if d.reason}<dt>Reason</dt><dd class="reason">“{d.reason}”</dd>{/if}
       <dt>From</dt><dd>{d.client_ip ?? '—'}{#if d.user_agent} · <span class="muted small" title={d.user_agent}>{browser(d.user_agent)}</span>{/if}</dd>
       <dt>Correlation id</dt><dd class="mono small">{d.correlation_id ?? '—'}</dd>
@@ -269,4 +270,5 @@
   .diff .new { color: var(--text-1); font-weight: 500; }
   .empty { padding: 36px 16px; text-align: center; color: var(--text-3); }
   @media (max-width: 800px) { .stats { grid-template-columns: 1fr 1fr; } }
+  .by { color: var(--warning); font-weight: 600; }
 </style>

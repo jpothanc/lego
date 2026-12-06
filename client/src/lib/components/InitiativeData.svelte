@@ -11,6 +11,8 @@
   import PasteWizard from './PasteWizard.svelte';
   import SchemaEditor from './SchemaEditor.svelte';
   import Select from './Select.svelte';
+  import FilterMenu from './FilterMenu.svelte';
+  import { crewFilterOptions, crewFits } from '$lib/crews.svelte';
   import { askConfirm } from '$lib/confirm.svelte';
   import WorkItemDialog from './WorkItemDialog.svelte';
   import { STAGE, STAGES } from '$lib/explorer';
@@ -58,9 +60,15 @@
     { key: 'owner', label: 'Owner', width: 140, text: (r) => personName(r.owner), value: (r) => personName(r.owner), editable: () => !!data?.can_edit },
     { key: 'due_date', label: 'Due', width: 115, editable: () => !!data?.can_edit },
     { key: 'stream', label: 'Stream', width: 130, value: (r) => teamOf(r.stream_id)?.name ?? '', text: (r) => teamOf(r.stream_id)?.name ?? '' },
+    { key: 'crew', label: 'Crew', width: 110, value: (r) => r.application?.crew ?? '', text: (r) => r.application?.crew ?? '' },
     ...(risksOn() ? [{ key: 'risk', label: 'Risk', width: 100, value: (r: Item) => r.risk?.risk_key ?? '', text: (r: Item) => r.risk?.risk_key ?? '' }] : []),
   ]);
   let selected = $state<(string | number)[]>([]);
+  // Crew filter: the rows of the chosen crews' SWCIs ("No crew" for SWCIs in none, and rows without a SWCI).
+  let crewSel = $state<string[]>([]);
+  const crewOpts = $derived(crewFilterOptions([...new Map((data?.items ?? []).map((r) => [r.application?.id ?? 0, r.application?.crew])).values()]));
+  const shown = $derived((data?.items ?? []).filter((r) => crewFits(crewSel, r.application?.crew)));
+  $effect(() => { void crewSel; selected = []; });
   let editing = $state<{ id: number; key: string } | null>(null);
   function editorFor(r: Item, key: string): { kind: EditKind; value: any; options?: any[] } {
     if (key === 'status') return { kind: 'select', value: r.stage === 'done' ? 'done' : 'todo', options: HAND_OPTIONS };
@@ -273,6 +281,7 @@
       <span class="muted small">{STAGES.filter((s) => data!.stages[s.value]).map((s) => `${data!.stages[s.value]} ${s.label.toLowerCase()}`).join(' · ')}</span>
       {#if data.overdue}<span class="chip danger">{data.overdue} overdue</span>{/if}
       <span class="spacer"></span>
+      {#if crewOpts.length > 1 || crewSel.length}<FilterMenu label="Crew" bind:selected={crewSel} options={crewOpts} />{#if crewSel.length}<span class="muted small">{shown.length} of {data.items.length} rows</span>{/if}{/if}
       {#if schema.can_define}
         <button class="btn sm" onclick={() => (tplName = name)}><Icon name="save" size={13} />Save as template</button>
         <button class="btn sm" onclick={openSchema}><Icon name="columns" size={13} />Columns</button>
@@ -298,7 +307,7 @@
       </div>
     {/if}
     {#if data.truncated}<div class="bulk small">Showing the first {data.items.length.toLocaleString()} of {data.total.toLocaleString()} rows.</div>{/if}
-    <DataGrid rows={data.items} columns={cols} rowKey={(r) => r.id} selectable bind:selected height="calc(100vh - 330px)"
+    <DataGrid rows={shown} columns={cols} rowKey={(r) => r.id} selectable bind:selected height="calc(100vh - 330px)"
       onrowopen={openForm} onedit={(r, c) => (editing = { id: r.id, key: c.key })} {rowMenu} exportName={`initiative-${code}`} storageKey={`ini-${id}-rows2`} title={name}>
       {#snippet empty()}<strong>No rows {data?.total ? 'match' : 'yet'}</strong>{#if data?.can_edit && !data?.total}Add one, or paste a block from Excel. You see rows in your streams and rows you own.{/if}{/snippet}
       {#snippet cell(r: Item, c: GridColumn<Item>)}

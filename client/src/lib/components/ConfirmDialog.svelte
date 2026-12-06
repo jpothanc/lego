@@ -19,7 +19,7 @@
 </script>
 
 {#if req}
-  <Modal title={req.title} onclose={cancel} width={440} zIndex={80}>
+  <Modal title={req.title} onclose={cancel} width={440} zIndex={80} feature={`Confirm: ${req.confirmLabel ?? 'OK'}`}>
     <div class="body" class:danger={req.tone === 'danger'} class:warn={req.tone === 'warn'}>
       <div class="icon" aria-hidden="true">
         {#if req.tone === 'danger'}

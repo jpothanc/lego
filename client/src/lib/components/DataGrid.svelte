@@ -1,4 +1,5 @@
 <script lang="ts" generics="T">
+  import { openMenu, type MenuItem } from '$lib/menu.svelte';
   // Shared data grid. Virtualised rows (thousands stay smooth), click or
   // Shift-click multi-column sort, per-column filters, and Excel-style cell
   // selection: click / Shift-click / drag, arrow keys, Ctrl+C copies as
@@ -10,6 +11,7 @@
   import { colText, colValue, compare, copyText, download, matches, toCSV, toTSV, type GridColumn } from '$lib/grid';
   import { toast } from '$lib/toast.svelte';
   import { pushEscape } from '$lib/escape';
+  import { track } from '$lib/usage.svelte';
   import Icon from './Icon.svelte';
 
   type Key = string | number;
@@ -47,7 +49,7 @@
     rowClass?: (r: T) => string; storageKey?: string; showToolbar?: boolean; countLabel?: string;
     fullscreen?: boolean; title?: string;
     /** Row actions shown first in the right-click menu (open, copy link, assign, …). */
-    rowMenu?: (row: T, col: GridColumn<T>) => { label: string; hint?: string; act: () => void; sep?: boolean; disabled?: boolean; danger?: boolean }[];
+    rowMenu?: (row: T, col: GridColumn<T>) => MenuItem[];
   } = $props();
 
   // ── full screen ─────────────────────────────────────────────────────
@@ -286,6 +288,7 @@
     return out;
   }
   async function put(data: string[][], what: string) {
+    track('Grid', `Copy · ${title || exportName}`);
     const ok = await copyText(toTSV(data));
     toast(ok ? `Copied ${what}` : 'Copy failed — your browser blocked clipboard access', ok ? 'ok' : 'error', 2200);
   }
@@ -302,17 +305,14 @@
   }
   function copyAll() { if (view.length) put(grid(0, view.length - 1, 0, columns.length - 1, true), `${view.length} rows`); }
   function exportCsv() {
+    track('Grid', `Export CSV · ${title || exportName}`);
     const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
     download(`${exportName}-${stamp}.csv`, toCSV(grid(0, view.length - 1, 0, columns.length - 1, true)));
     toast(`Exported ${view.length} rows`, 'ok', 2200);
   }
 
   // ── menus (header ⋮ and right-click) ────────────────────────────────
-  interface MenuItem { label: string; hint?: string; act: () => void; sep?: boolean; disabled?: boolean; danger?: boolean; head?: boolean }
-  let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
-  function openMenu(x: number, y: number, items: MenuItem[]) {
-    menu = { x: Math.min(x, window.innerWidth - 260), y: Math.max(8, Math.min(y, window.innerHeight - items.length * 31 - 24)), items };
-  }
+  // The app's right-click menu (ContextMenu.svelte): the grid's own items, plus what the page adds (rowMenu).
   function headerMenu(e: MouseEvent, c: GridColumn<T>, ci: number) {
     e.stopPropagation();
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -329,7 +329,7 @@
     items.push({ label: 'Copy column', act: () => copyColumn(ci, false) });
     items.push({ label: 'Copy column with header', act: () => copyColumn(ci, true) });
     items.push({ label: 'Autosize column', act: () => autosize(c), sep: true });
-    openMenu(r.left, r.bottom + 4, items);
+    openMenu({ x: r.left, y: r.bottom + 4 }, items);
   }
   function contextMenu(e: MouseEvent, r: number, c: number) {
     // Show the grid menu even on title / ID links — Esc / Cancel style UX, not the browser link menu.
@@ -339,22 +339,22 @@
     const row = view[r];
     const rs = rect ?? { r0: r, r1: r, c0: c, c1: c };
     const items: MenuItem[] = [
-      { label: selCount > 1 ? `Copy ${selCount} cells` : 'Copy cell', hint: 'Ctrl+C', act: () => copySelection(false) },
-      { label: 'Copy with headers', act: () => copySelection(true) },
-      { label: rs.r1 > rs.r0 ? `Copy ${rs.r1 - rs.r0 + 1} rows` : 'Copy row', act: () => copyRows(rs.r0, rs.r1), sep: true },
-      { label: `Copy column “${columns[c].label}”`, act: () => copyColumn(c, false) },
-      { label: `Copy all ${view.length} rows`, act: copyAll, sep: true },
-      { label: 'Export CSV', act: exportCsv }
+      { label: selCount > 1 ? `Copy ${selCount} cells` : 'Copy cell', icon: 'copy', hint: 'Ctrl+C', act: () => copySelection(false) },
+      { label: 'Copy', icon: 'list', items: [
+        { label: 'With headers', act: () => copySelection(true) },
+        { label: rs.r1 > rs.r0 ? `${rs.r1 - rs.r0 + 1} rows` : 'This row', act: () => copyRows(rs.r0, rs.r1) },
+        { label: `Column “${columns[c].label}”`, act: () => copyColumn(c, false) },
+        { label: `All ${view.length} rows`, act: copyAll },
+      ] },
+      { label: 'Export CSV', icon: 'download', act: exportCsv }
     ];
-    if (columns[c].editable?.(row) && onedit) items.unshift({ label: 'Edit cell', hint: 'F2', act: () => onedit!(row, columns[c]) });
+    if (columns[c].editable?.(row) && onedit) items.unshift({ label: 'Edit cell', icon: 'edit', hint: 'F2', act: () => onedit!(row, columns[c]) });
     if (rowMenu) {
       const extra = rowMenu(row, columns[c]);
       if (extra.length) { items[0] = { ...items[0], sep: true }; items.unshift(...extra); }
-    } else if (onrowopen) items.push({ label: 'Open', hint: 'Enter', act: () => onrowopen!(row), sep: true });
-    openMenu(e.clientX, e.clientY, items);
+    } else if (onrowopen) items.unshift({ label: 'Open', icon: 'external', hint: 'Enter', act: () => onrowopen!(row) }, { ...items.shift()!, sep: true });
+    openMenu(e, items);
   }
-  function runMenu(it: MenuItem) { menu = null; if (!it.disabled) it.act(); }
-  $effect(() => { if (menu) return pushEscape(() => (menu = null)); });
 
   // ── row checkboxes ───────────────────────────────────────────────────
   const viewKeys = $derived(view.map(rowKey));
@@ -367,10 +367,8 @@
 
   onMount(() => {
     const up = () => (dragging = false);
-    const close = (e: MouseEvent) => { if (menu && !(e.target as HTMLElement)?.closest?.('.gmenu')) menu = null; };
     window.addEventListener('mouseup', up);
-    window.addEventListener('mousedown', close, true);
-    return () => { window.removeEventListener('mouseup', up); window.removeEventListener('mousedown', close, true); };
+    return () => { window.removeEventListener('mouseup', up); };
   });
 </script>
 
@@ -471,16 +469,6 @@
   </div>
 </div>
 
-{#if menu}
-  <div class="gmenu" role="menu" style="left:{menu.x}px; top:{menu.y}px">
-    {#each menu.items as it}
-      {#if it.sep}<hr />{/if}
-      {#if it.head}<div class="mh">{it.label}</div>{:else}
-      <button role="menuitem" class:danger={it.danger} disabled={it.disabled} onclick={() => runMenu(it)}><span>{it.label}</span>{#if it.hint}<kbd>{it.hint}</kbd>{/if}</button>{/if}
-    {/each}
-  </div>
-{/if}
-
 
 
 <style>
@@ -534,24 +522,11 @@
   tbody tr:hover td { background: var(--row-hover); }
   tr.checked td { background: var(--row-selected); }
   td.sel { background: color-mix(in srgb, var(--accent) 9%, transparent) !important; }
-  td.fc { box-shadow: inset 0 0 0 2px var(--accent); }
+  .sc:focus-visible td.fc { box-shadow: inset 0 0 0 2px var(--accent); }
   .sp td, tr.sp { border: 0; padding: 0; }
   .grp td { background: var(--bg-2) !important; font-size: var(--text-md); cursor: default; }
   .grp span { color: var(--text-4); margin-left: 6px; }
   .empty { padding: 40px 16px; text-align: center; color: var(--text-3); }
   .empty strong { display: block; color: var(--text-2); margin-bottom: 4px; }
 
-  .gmenu {
-    position: fixed; z-index: 210; min-width: 220px; padding: 4px; background: var(--bg-elev);
-    border: 1px solid var(--border-2); border-radius: var(--radius-md); box-shadow: var(--shadow-lg); animation: gpop 0.1s ease-out;
-  }
-  @keyframes gpop { from { opacity: 0; transform: translateY(-3px); } }
-  .gmenu button { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; padding: 7px 10px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--text-1); font: inherit; font-size: var(--text-md); text-align: left; cursor: pointer; }
-  .gmenu button:hover:not(:disabled) { background: var(--row-selected); }
-  .gmenu button:disabled { opacity: 0.4; cursor: default; }
-  .gmenu hr { border: 0; border-top: 1px solid var(--border-1); margin: 4px 2px; }
-  .gmenu .mh { padding: 6px 10px 2px; font-size: var(--text-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-4); }
-  .gmenu button.danger { color: var(--error); }
-  .gmenu { max-height: calc(100vh - 16px); overflow: auto; }
-  .gmenu kbd { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-4); }
 </style>

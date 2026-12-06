@@ -117,7 +117,8 @@ class ApplicationIn(Body):
     criticality: Optional[str] = None
     lifecycle: Optional[str] = None
     stream_id: Optional[int] = None
-    crew: Optional[str] = None
+    crew: Optional[str] = None          # a crew of the stream, by name
+    crew_id: Optional[int] = None
     attributes: Optional[dict[str, Any]] = None
 
 
@@ -237,10 +238,33 @@ class ReorderIn(Body):
 class UserIn(Body):
     version: Optional[int] = None
     user_id: Optional[str] = None
+    login_name: Optional[str] = None
     display_name: Optional[str] = None
     email: Optional[str] = None
     role: Optional[str] = None
+    extra_roles: Optional[list[str]] = None       # Admin and/or Risk team on top of role
     active: Optional[bool] = None
+
+
+class ViewAsIn(Body):
+    user_id: Optional[str] = Field(default=None, max_length=128)
+
+
+class LoginIn(Body):
+    login: str = Field(max_length=128)
+    password: Optional[str] = Field(default=None, max_length=256)
+
+
+class SetPasswordIn(Body):
+    login: str = Field(max_length=128)
+    password: str = Field(max_length=256)
+    confirm: str = Field(max_length=256)
+
+
+class ChangePasswordIn(Body):
+    current: str = Field(max_length=256)
+    password: str = Field(max_length=256)
+    confirm: str = Field(max_length=256)
 
 
 class RolePermsIn(Body):
@@ -325,6 +349,11 @@ class EmailGroupBulkIn(Body):
 class ReportSendIn(Body):
     email_groups: list[str] = []
     dry_run: bool = False
+    audiences: list[str] = []       # crew_leads | risk_leads | stream_leads | risk_team | swci_leads: each person only their rows (work reports)
+    crews: list[str] = []           # only these crews' rows ("-" = SWCIs in no crew); [] = all
+    streams: list[str] = []         # only these streams' rows (ids); [] = all
+    person: Optional[str] = None    # email preview: that person's own email
+    skip_empty: bool = True         # nothing to report: send nothing (the run says "skipped")
 
 
 class ReportScheduleIn(Body):
@@ -334,7 +363,13 @@ class ReportScheduleIn(Body):
     cadence: Optional[str] = None
     weekday: Optional[int] = None
     hour_local: Optional[int] = None
+    days: Optional[list[int]] = None    # weekly: weekdays 0=Mon..6; monthly: days 1-31 (several allowed)
+    hours: Optional[list[int]] = None   # times of day 0-23 (several allowed)
+    skip_empty: Optional[bool] = None
     email_groups: Optional[list[str]] = None
+    audiences: Optional[list[str]] = None
+    crews: Optional[list[str]] = None
+    streams: Optional[list[str]] = None
     enabled: Optional[bool] = None
 
 
@@ -351,9 +386,31 @@ class TeamIn(Body):
 
 class TeamMemberIn(Body):
     user_id: str
-    role: str = "member"            # stream_lead | risk_lead | member
+    role: str = "member"            # stream_admin | stream_lead | risk_lead | member
     display_name: Optional[str] = None   # creates the user (role User) when they don't exist yet
     email: Optional[str] = None
+
+
+class CrewIn(Body):
+    version: Optional[int] = None
+    stream_id: Optional[int] = None     # on create only
+    name: Optional[str] = None
+    description: Optional[str] = None
+    email: Optional[str] = None
+    color: Optional[str] = None
+    active: Optional[bool] = None
+
+
+class CrewMemberIn(Body):
+    user_id: str
+    role: str = "member"                # crew_lead | member
+    display_name: Optional[str] = None  # creates the user (role User) when they don't exist yet
+    email: Optional[str] = None
+
+
+class CrewSwcisIn(Body):
+    application_ids: list[int]
+    mode: str = "add"                   # add | remove
 
 
 class AccessIn(Body):
@@ -440,6 +497,7 @@ class ContactsIn(Body):
     default_lead: Optional[str] = None
     email_group_id: Optional[int] = None
     crew: Optional[str] = None
+    crew_id: Optional[int] = None
 
 
 class WorkEntry(Body):
@@ -483,6 +541,54 @@ class WorkAck(Body):
     comment: Optional[str] = None
 
 
+class WorkRef(Body):
+    id: int
+    version: int
+
+
+class WorkReportMany(Body):
+    items: list[WorkRef]
+    status: str                    # what a SWCI lead reports: in_progress | blocked | completed | affirmed | closed ...
+    comment: Optional[str] = None
+
+
+class WorkWithdrawMany(Body):
+    items: list[WorkRef]
+    comment: Optional[str] = None   # why, kept on each item and in the lead's notice
+
+
+class WorkNotify(Body):
+    app_ids: list[int] = []        # only these SWCIs; empty: all I run
+    message: Optional[str] = None  # a line at the top of each email
+
+
+class WorkChase(Body):
+    items: list[int]               # work item ids (not started, in progress, blocked)
+    note: Optional[str] = None
+
+
+class WorkUndoVerify(Body):
+    version: Optional[int] = None
+    reason: str
+
+
+class WorkUndoVerifyMany(Body):
+    items: list[WorkRef]
+    reason: str
+
+
+class WorkSignOffMany(Body):
+    items: list[WorkRef]
+    accept: bool          # true: signed off; false: back to the SWCI lead (comment required)
+    comment: Optional[str] = None
+
+
+class WorkVerifyMany(Body):
+    items: list[WorkRef]
+    status: str  # closed (done) | open (back to the SWCI lead; note required)
+    note: Optional[str] = None
+
+
 class WorkExternal(Body):
     version: int
     status: str  # open | closed
@@ -518,6 +624,7 @@ class SwciIn(Body):
     delegates: Optional[list[str]] = None
     stream_id: Optional[int] = None
     crew: Optional[str] = None
+    crew_id: Optional[int] = None
     email_group_id: Optional[int] = None
 
 
@@ -535,3 +642,5 @@ class ScoreNote(Body):
 class WorkAlert(Body):
     application_ids: list[int]
     message: Optional[str] = None
+    email: bool = False
+    items: Optional[list[int]] = None          # only these prioritised items, not all open on the SWCIs

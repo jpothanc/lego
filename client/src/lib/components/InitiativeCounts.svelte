@@ -4,7 +4,8 @@
   import StatusTable, { ICONS, type StatusKind, type StatusLine } from './StatusTable.svelte';
   import { GROUPS, HELD, heldUp, type HeldKind, type Tower, type TowerSwci } from '$lib/explorer';
 
-  let { d, swcis, link, filtered = false }: { d: Tower; swcis: TowerSwci[]; link: (q: Record<string, string | number>) => string; filtered?: boolean } = $props();
+  let { d, swcis, link, filtered = false, nameHref = (id: number) => '/initiatives/' + id }: { d: Tower; swcis: TowerSwci[]; link: (q: Record<string, string | number>) => string; filtered?: boolean;
+    nameHref?: (id: number) => string } = $props();
   const KINDS: Record<string, StatusKind> = {
     off: { label: 'Off track', short: 'off track', color: 'var(--error)', icon: ICONS.alert, attention: true }, risk: { label: 'At risk', short: 'at risk', color: 'var(--warning)', icon: ICONS.warn, attention: true },
     good: { label: 'Looking good', short: 'looking good', color: 'var(--success)', icon: ICONS.check }, done: { label: 'Complete', short: 'complete', color: 'var(--text-3)', icon: ICONS.check }, empty: { label: 'No rows', short: 'no rows', color: 'var(--text-4)', icon: ICONS.dash },
@@ -21,7 +22,7 @@
     }
     return [...by.values()].map(({ i, n, total, overdue }): StatusLine => {
       const h = i.health, done = h?.health === 'done', left = h?.days_left ?? null;
-      return { id: i.id, name: i.name, href: '/initiatives/' + i.id, sub: `${total.toLocaleString()} item${total === 1 ? '' : 's'}`, text: i.name.toLowerCase(), color: i.color, mark: initials(i.name),
+      return { id: i.id, name: i.name, href: nameHref(i.id), sub: `${total.toLocaleString()} item${total === 1 ? '' : 's'}`, text: i.name.toLowerCase(), color: i.color, mark: initials(i.name),
         kind: h?.health ?? '', why: h?.reasons.join('\n') ?? '', n, total, overdue, pct: total ? Math.round((100 * n.done) / total) : 0,
         expected: h && !done && !filtered ? h.expected_pct : null, end: i.target_date, endNote: !i.target_date ? 'No date' : done ? '' : days(left),
         endTone: done || left === null ? '' : left < 0 ? 'late' : left <= 14 ? 'soon' : '', weight: [-(h?.rank ?? 9), overdue, n.block] };
@@ -42,7 +43,7 @@
   {/snippet}
 </StatusTable>
 
-{#if dlg}<HeldUpDialog {d} ini={dlg.ini} kind={dlg.kind} onclose={() => (dlg = null)} />{/if}
+{#if dlg}<HeldUpDialog {d} ini={dlg.ini} kind={dlg.kind} onclose={() => (dlg = null)} link={(q) => link(Object.fromEntries(Object.entries(q).filter(([, v]) => v !== undefined)) as Record<string, string | number>)} />{/if}
 
 <style>
   .wy { display: flex; flex-wrap: wrap; gap: 14px 44px; padding: 6px 18px 18px 90px; } .wy b { font-size: var(--text-sm); color: var(--text-3); } .wy ul, .wy p { margin: 4px 0 0; padding: 0; list-style: none; line-height: 1.6; }

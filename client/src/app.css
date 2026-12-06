@@ -49,6 +49,7 @@
   --text-sm: 11.5px;
   --text-md: 12.5px;
   --text-base: 13.5px;
+  --text-id: 11.5px;   /* SWCI codes, everywhere they are shown */
   --text-lg: 16px;
   --text-xl: 27px;
   --sidebar-w: 228px;

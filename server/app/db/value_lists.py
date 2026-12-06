@@ -16,7 +16,7 @@ SYSTEM_LISTS = {
     "region": ("Region", "Regions applications belong to", False, []),
     "business_area": ("Business area", "Business areas served by applications", False, []),
     "engineering_team": ("Engineering team", "Teams that build and run applications", False, []),
-    "crew": ("Crew", "Crews that own groups of applications", False, []),
+    # Crews are kept under Streams (services/crews.py), not as a list.
     # Risk scoring scales. Values 1-5 are fixed (they drive the maths); rename
     # labels and colours freely under Administration > Value lists.
     "likelihood": ("Likelihood scale", "How likely the risk is to materialise (1-5)", True, [
@@ -34,17 +34,7 @@ LIST_COLUMNS = {
     "region": "region",
     "business_area": "business_area",
     "engineering_team": "engineering_team",
-    "crew": "crew",
 }
-
-
-def _has_column(conn, table: str, column: str) -> bool:
-    from sqlalchemy import inspect
-    schema = (conn.get_execution_options().get("schema_translate_map") or {}).get(None)
-    try:
-        return any(c["name"] == column for c in inspect(conn).get_columns(table, schema=schema))
-    except Exception:  # noqa: BLE001 - table not there yet
-        return False
 
 
 def install_system_lists(conn) -> None:
@@ -53,9 +43,6 @@ def install_system_lists(conn) -> None:
     have = {r[0] for r in conn.execute(select(value_list.c.list_key))}
     for key, (label, desc, strict, items) in SYSTEM_LISTS.items():
         if key in have:
-            continue
-        # Migration 0003 runs this before later columns exist; 0018 adds the crew list itself.
-        if key == "crew" and not _has_column(conn, "application", "crew"):
             continue
         conn.execute(insert(value_list).values(list_key=key, label=label, description=desc, strict=strict, system=True))
         rows = [{"list_key": key, "value": v, "label": l, "color": c, "sort_order": i * 10, "active": True}

@@ -64,7 +64,10 @@ class Access:
             if not t or not streams.sees_stream(conn, p, tid):
                 raise NotFound("Stream not found.")
             uid = (body.get("user_id") or "").strip().lower()
-            self.teams._check_manage(conn, p, tid, role, self.teams._role_of(conn, tid, uid))     # before anybody is added
+            rank = ("member", "risk_lead", "stream_lead", "stream_admin")
+            was = self.teams._role_of(conn, tid, uid)
+            if not (was in rank and rank.index(was) >= rank.index(role)):
+                self.teams._check_manage(conn, p, tid, role, was)     # before anybody is added
             if not t[1]:
                 raise ValidationFailed("That stream is inactive.", [field_error("role", "Reactivate the stream first")])
             uid, has, new = self._person(conn, p, body, level, "Access to the stream %s" % t[0])
@@ -72,7 +75,6 @@ class Access:
                 raise ValidationFailed("Their access level is %s." % ROLE_LABELS.get(has, has), [field_error(
                     "role", "Their access level is %s. An admin can change it to Risk team under Users & access" % ROLE_LABELS.get(has, has))])
             was = self.teams._role_of(conn, tid, uid)
-            rank = ("member", "risk_lead", "stream_lead")
             more = was in rank and rank.index(was) >= rank.index(role)      # giving access never takes any away
             if not more:
                 self.teams._add(conn, p, tid, uid, role)

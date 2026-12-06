@@ -27,13 +27,13 @@ from app.db.tables import metadata
 ROOT = Path(__file__).resolve().parents[3] / "data"
 CONFIG = ("app_setting", "category", "severity", "status", "status_transition", "tag", "field_definition", "value_list", "value_list_item",
           "role_permission", "notification_setting", "notification_rule", "report_template", "schema_template")
-SAMPLE = ("app_user", "team", "team_member", "application", "application_access", "swci_lead", "initiative", "initiative_owner", "initiative_schema",
+SAMPLE = ("app_user", "team", "team_member", "crew", "crew_member", "application", "application_access", "swci_lead", "initiative", "initiative_owner", "initiative_schema",
           "initiative_item", "work_priority", "work_update", "swci_score", "swci_score_note", "inbox_item", "email_group", "email_group_member",
           "report_schedule", "risk", "risk_application", "risk_tag", "risk_initiative", "risk_comment", "risk_evidence", "risk_evidence_file",
           "risk_follow", "risk_approval")
 SETS = {"config": CONFIG, "sample": SAMPLE}
 # Belong to one environment or one person: left out of the files.
-BLANK = {"notification_setting": ("smtp_host", "smtp_user", "smtp_password", "teams_webhook_url"), "app_user": ("last_seen_at",),
+BLANK = {"notification_setting": ("smtp_host", "smtp_user", "smtp_password", "teams_webhook_url"), "app_user": ("last_seen_at", "password_hash", "password_set_at", "locked_until"),
          "report_schedule": ("last_run_at", "last_status"), "risk_evidence": ("storage_key",)}
 # Whatever the file says: a loaded environment sends nothing until somebody turns it on.
 OFF = {"notification_setting": {"enabled": False, "email_enabled": False, "teams_enabled": False, "base_url": ""}, "report_schedule": {"enabled": False}}
@@ -240,7 +240,7 @@ def _read(root: Path, sets, problems: list[str]) -> dict[str, list[tuple[int, di
 JSONS = {"app_setting": ("value",), "application": ("attributes",), "initiative_item": ("attributes",), "initiative_schema": ("columns",),
          "schema_template": ("columns",), "risk": ("attributes",), "report_template": ("definition",), "swci_score": ("detail",),
          "field_definition": ("default_value", "validation", "options", "categories"),
-         "notification_rule": ("channels", "recipients", "also_notify", "email_groups", "severities", "categories"), "report_schedule": ("email_groups",)}
+         "notification_rule": ("channels", "recipients", "also_notify", "email_groups", "severities", "categories"), "report_schedule": ("email_groups", "crews", "audiences", "streams", "days", "hours")}
 
 
 def _key(v):

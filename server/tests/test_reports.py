@@ -76,6 +76,15 @@ def test_email_preview_and_send_dry(sclient, seeded, settings):
     assert sclient.post(f"/api/v1/reports/templates/{tid}/send",
                         json={"email_groups": ["report_cc"], "dry_run": True},
                         headers=h).status_code == 403
+    assert sclient.post(f"/api/v1/reports/templates/{tid}/send",
+                        json={"email_groups": ["report_cc"], "dry_run": True},
+                        headers=as_user("crew.one", ["crew"])).status_code == 403
+    assert sclient.get("/api/v1/reports/templates", headers=as_user("crew.one", ["crew"])).status_code == 403
+    rm = as_user("risk.team", ["risk_member"])
+    assert sclient.get("/api/v1/me", headers=rm).json()["can_report"] is True
+    assert sclient.post(f"/api/v1/reports/templates/{tid}/send",
+                        json={"email_groups": ["report_cc"], "dry_run": True},
+                        headers=rm).status_code == 200
 
     sent = sclient.post(f"/api/v1/reports/templates/{tid}/send", json={
         "email_groups": ["report_cc"], "dry_run": True,
@@ -101,9 +110,9 @@ def test_schedule_crud_and_due(sclient, seeded, settings):
     sch = sclient.post("/api/v1/reports/schedules", json={
         "template_id": tid, "name": "Weekly due-soon",
         "cadence": "weekly", "weekday": 0, "hour_local": 9,
-        "email_groups": ["sched_group"], "enabled": True,
+        "email_groups": ["sched_group"], "enabled": True, "skip_empty": False,   # sent even when nothing is due
     }).json()
-    assert sch["name"] == "Weekly due-soon" and sch["cadence"] == "weekly"
+    assert sch["name"] == "Weekly due-soon" and sch["cadence"] == "weekly" and (sch["days"], sch["hours"]) == ([0], [9])
 
     listed = sclient.get("/api/v1/reports/schedules").json()["items"]
     assert any(x["id"] == sch["id"] for x in listed)

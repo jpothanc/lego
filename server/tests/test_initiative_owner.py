@@ -100,8 +100,8 @@ def test_complete_blocked_until_rows_and_work_done(fx):
     r = c.post(fx["I"] + "/complete", headers=RM, json={"version": ini["version"]})
     assert r.status_code == 200 and r.json()["status"] == "complete"
 
-    assert c.post(fx["I"] + "/reopen", headers=RM, json={"version": r.json()["version"]}).status_code == 403
-    assert c.post(fx["I"] + "/reopen", headers=RL, json={"version": r.json()["version"]}).json()["status"] == "active"
+    r = c.post(fx["I"] + "/reopen", headers=RM, json={"version": r.json()["version"]})
+    assert r.status_code == 200 and r.json()["status"] == "active"
 
 
 def test_complete_blocked_by_open_work(fx):
@@ -114,7 +114,7 @@ def test_complete_blocked_by_open_work(fx):
 
 
 def test_risk_team_same_view_as_risk_lead(fx):
-    """Risk team shares risk-lead screens; assigning stays with leads."""
+    """Risk team shares risk-lead screens; setting up initiatives stays with leads."""
     c = fx["c"]
     for path in ("/api/v1/tower", "/api/v1/explorer", "/api/v1/initiatives/board",
                  "/api/v1/work/overview", "/api/v1/inbox", "/api/v1/meta", fx["A"]):
@@ -133,7 +133,26 @@ def test_risk_team_same_view_as_risk_lead(fx):
     assert c.get(fx["A"], headers=RM2).json()["can_manage"] is True
     assert c.get("/api/v1/work/overview", headers=RM).json()["can_manage_any"] is True
     assert c.post("/api/v1/initiatives", headers=RM, json={"name": "Nope"}).status_code == 403
-    assert c.patch(fx["I"], headers=RM, json={"version": fx["ini"]["version"], "owners": ["m.other"]}).status_code == 403
+
+
+def test_risk_team_of_the_stream_edits_initiatives(fx):
+    """The stream's risk team changes an initiative's details and assignees; creating, cloning and archiving stay with leads,
+    and the risk team of another stream can't touch it."""
+    c = fx["c"]
+    ini = c.get(fx["I"], headers=RM2).json()
+    assert ini["can_edit"] is True and ini["can_manage"] is False
+    r = c.patch(fx["I"], headers=RM2, json={"version": ini["version"], "name": "RHEL 9", "note": "Q1", "owners": ["m.ember", "m.other"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["name"] == "RHEL 9" and {o["user_id"] for o in r.json()["owners"]} == {"m.ember", "m.other"}
+    assert c.delete(fx["I"], headers=RM2).status_code == 403
+    assert c.post(fx["I"] + "/clone", headers=RM2, json={"name": "Copy"}).status_code == 403
+
+    assert c.post("/api/v1/admin/users", json={"user_id": "m.far", "display_name": "FAR", "email": "far@x.test", "role": "risk_member"}).status_code == 201
+    far_team = c.post("/api/v1/admin/teams", json={"name": "Payments"}).json()
+    assert c.post("/api/v1/streams/%d/members" % far_team["id"], json={"user_id": "m.far"}).status_code == 200
+    far = as_user("m.far", ["risk_member"])
+    v = c.get(fx["I"]).json()["version"]
+    assert c.patch(fx["I"], headers=far, json={"version": v, "name": "Not mine"}).status_code in (403, 404)
 
 
 def test_risk_lead_reorders_board(fx):

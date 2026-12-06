@@ -25,11 +25,11 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.context import today, utcnow
 from app.core.errors import Conflict, Forbidden, NotFound, ValidationFailed, field_error
-from app.db.tables import (app_user, application, application_access, email_group, initiative, initiative_item,
+from app.db.tables import (app_user, application, application_access, crew_member, email_group, inbox_item, initiative, initiative_item,
                            initiative_owner, initiative_schema, risk, risk_application, severity,
                            status, swci_lead, team, team_member, work_priority as wp, work_reminder, work_update)
 from app.security.principal import Principal
-from app.services import audit
+from app.services import audit, crews
 from app.services.application_service import SWCI_RE
 from app.services.email_brand import LOGO_CID, _shell, esc, lego_mark_png, logo_src
 from app.services.email_group_service import EmailGroupService
@@ -45,7 +45,10 @@ STATUSES = {"assigned": "Not started", "in_progress": "In progress", "blocked": 
             "completed": "Completed", "affirmed": "Affirmed", "closed": "Closed (not needed)",
             "verify": "Verify externally"}
 REPORTED = ("completed", "affirmed", "closed")          # waiting for a risk lead to sign off
-QUIET_ACTIONS = ("assigned", "changed", "emailed", "alerted")      # not a word on progress
+QUIET_ACTIONS = ("assigned", "changed", "emailed", "alerted", "chased", "verify_undone", "escalated", "discussed")      # not a word on progress
+CHASE_GAP = timedelta(hours=1)               # one chase per item per hour, whoever chases
+CHASEABLE = ("assigned", "in_progress", "blocked")
+MENTION = re.compile(r"(?<![\w.])@([A-Za-z0-9._\-]{2,64})")
 NEED_COMMENT = ("blocked", "closed")        # a note is welcome on the others, never required
 EXTERNAL = ("open", "closed")               # Risk team check in the external system
 MAX_OPEN = 200
@@ -92,7 +95,9 @@ class WorkPriorities:
         return a
 
     def _can_manage(self, conn, p: Principal, app) -> bool:
-        # Risk team prioritises SWCI work of its streams the same way risk leads do (assignee is separate).
+        # The Crew access level prioritises only its own crews' SWCIs. Risk team does every SWCI of its streams.
+        if p.is_crew:
+            return streams.in_crew(conn, p, app["crew_id"])
         return self._is_admin(p) or (app["stream_id"] is not None and app["stream_id"] in (
             self._led(conn, p) | self._team(conn, p)))
 
@@ -103,7 +108,17 @@ class WorkPriorities:
                                  initiative_owner.c.initiative_id == initiative_item.c.initiative_id)
             .join(application, application.c.id == initiative_item.c.application_id)).where(
             initiative_item.c.id == int(ref_id), or_(application.c.stream_id.is_(None), application.c.stream_id.in_(_my_streams(p))),
+            *([application.c.crew_id.in_(streams.my_crews(p))] if p.is_crew else []),
             func.lower(initiative_owner.c.user_id) == p.user_id.lower())).first())
+
+    @staticmethod
+    def _crews_led(conn, p: Principal) -> set[int]:
+        """Crews the caller is crew lead of: they may chase those SWCIs' leads, as the risk team does."""
+        return {c for (c,) in conn.execute(select(crew_member.c.crew_id).where(
+            crew_member.c.user_id == p.user_id.lower(), crew_member.c.role == "crew_lead"))}
+
+    def _can_chase(self, conn, p: Principal, r) -> bool:
+        return self._can_manage_priority(conn, p, r) or (r.get("crew_id") is not None and r["crew_id"] in self._crews_led(conn, p))
 
     def _can_manage_priority(self, conn, p: Principal, r) -> bool:
         if self._can_manage(conn, p, r):
@@ -175,8 +190,6 @@ class WorkPriorities:
             if body.get("email_group_id") is not None and not conn.execute(select(email_group.c.id).where(
                     email_group.c.id == body["email_group_id"], email_group.c.active == True)).first():  # noqa: E712
                 raise ValidationFailed("Unknown email group.", [field_error("email_group_id", "choose an active email group")])
-            if body.get("crew") and len(body["crew"].strip()) > 120:
-                raise ValidationFailed("Crew is too long.", [field_error("crew", "at most 120 characters")])
             want = (body.get("default_lead") or "").strip().lower() or None
             now, changed = utcnow(), 0
             for aid in ids:
@@ -211,12 +224,14 @@ class WorkPriorities:
                             conn.execute(update(swci_lead).where(swci_lead.c.application_id == aid, swci_lead.c.user_id == default)
                                          .values(is_default=True))
                         ch.append({"field": "default_lead", "old": was, "new": default})
-                for k in ("email_group_id", "crew"):
-                    if k in body:
-                        v = (body[k] or "").strip() or None if k == "crew" else body[k]
-                        if a[k] != v:
-                            vals[k] = v
-                            ch.append({"field": k, "old": a[k], "new": v})
+                if "email_group_id" in body and a["email_group_id"] != body["email_group_id"]:
+                    vals["email_group_id"] = body["email_group_id"]
+                    ch.append({"field": "email_group_id", "old": a["email_group_id"], "new": body["email_group_id"]})
+                if "crew_id" in body or "crew" in body:
+                    k = crews.values(conn, a["stream_id"], body)
+                    if k["crew_id"] != a["crew_id"]:
+                        vals.update(k)
+                        ch.append({"field": "crew", "old": a["crew"], "new": k["crew"]})
                 if ch:
                     conn.execute(update(application).where(application.c.id == aid).values(
                         updated_at=now, updated_by=p.user_id, version=application.c.version + 1, **vals))
@@ -259,17 +274,17 @@ class WorkPriorities:
     def _save(self, conn, p: Principal, a, body: dict) -> tuple[int, list[dict]]:
         """Create (a is None) or update one SWCI on the caller's transaction; returns id and changes."""
         errs, vals = [], {}
-        for k, label, n in (("swci", "SWCI ID", 60), ("name", "SWCI name", 200), ("crew", "Crew", 120)):
+        for k, label, n in (("swci", "SWCI ID", 60), ("name", "SWCI name", 200)):
             if k in body:
                 v = (body[k] or "").strip() or None
-                if k != "crew" and not v:
+                if not v:
                     errs.append(field_error(k, "%s is required" % label))
                 elif v and len(v) > n:
                     errs.append(field_error(k, "At most %d characters" % n))
                 elif k == "swci" and not SWCI_RE.match(v):
                     errs.append(field_error(k, "Letters, digits, dot, dash or underscore"))
                 vals[k] = v
-            elif a is None and k != "crew":
+            elif a is None:
                 errs.append(field_error(k, "%s is required" % label))
         for k, tbl in (("stream_id", team), ("email_group_id", email_group)):
             if k in body:
@@ -277,6 +292,11 @@ class WorkPriorities:
                         select(tbl.c.id).where(tbl.c.id == body[k], tbl.c.active == True)).first():  # noqa: E712
                     errs.append(field_error(k, "Choose an active one"))
                 vals[k] = body[k]
+        try:
+            vals.update(crews.values(conn, vals["stream_id"] if "stream_id" in vals else (a or {}).get("stream_id"), body,
+                                     None if a is None else dict(a)))
+        except ValidationFailed as e:
+            errs += e.details
         if vals.get("swci"):
             hit = conn.execute(select(application.c.id).where(func.lower(application.c.swci) == vals["swci"].lower())).scalar()
             if hit and (a is None or hit != a["id"]):
@@ -315,10 +335,10 @@ class WorkPriorities:
             aid = conn.execute(insert(application).values(
                 lifecycle="active", attributes="{}", created_at=now, created_by=p.user_id, updated_at=now, updated_by=p.user_id,
                 version=1, **vals)).inserted_primary_key[0]
-            ch = [{"field": k, "old": None, "new": v} for k, v in vals.items() if v is not None]
+            ch = [{"field": k, "old": None, "new": v} for k, v in vals.items() if v is not None and k != "crew_id"]
         else:
             aid = a["id"]
-            ch = [{"field": k, "old": a[k], "new": v} for k, v in changed.items()]
+            ch = [{"field": k, "old": a[k], "new": v} for k, v in changed.items() if k != "crew_id"]
         if dels is not None:
             ch += self._set_people(conn, p, aid, lead, dels)
         if ch:
@@ -604,7 +624,7 @@ class WorkPriorities:
         if not rows:
             return []
         led, admin, mine, t0 = self._led(conn, p), self._is_admin(p), self._my_apps(conn, p), today()
-        seats = self._team(conn, p)
+        seats, chases = self._team(conn, p), self._crews_led(conn, p)
         waiting = REPORTED + ("verify",)
         ext: dict[int, dict] = {}
         item_ids = [r["ref_id"] for r in rows if r["kind"] == "item"]
@@ -629,6 +649,7 @@ class WorkPriorities:
             reported = r["state"] == "open" and r["status"] in REPORTED
             verifying = r["state"] == "open" and r["status"] == "verify"
             e = ext.get(r["ref_id"]) if r["kind"] == "item" else None
+            closed_ext = r["state"] == "done" and r["kind"] == "item" and (e or {}).get("external_status") == "closed"
             out.append({
                 "id": r["id"], "application": {"id": r["application_id"], "swci": r["swci"], "name": r["app_name"], "crew": r["crew"]},
                 "stream_id": r["stream_id"], "kind": r["kind"], "ref_id": r["ref_id"], "label": r["label"], "title": r["title"],
@@ -644,7 +665,10 @@ class WorkPriorities:
                 # The caller's own: on an initiative they are assigned, or a risk they gave out themselves.
                 "initiative_id": (e or {}).get("initiative_id"),
                 "mine": ext.get(r["ref_id"], {}).get("initiative_id") in owned if r["kind"] == "item" else (r["assigned_by"] or "").lower() == p.user_id.lower(),
-                "can_report": r["state"] == "open" and r["status"] != "verify" and (swci or lead),
+                "can_report": r["state"] == "open" and (swci or lead),
+                "reported_status": r["reported_status"],
+                "can_chase": r["state"] == "open" and r["status"] in CHASEABLE and (manage or r.get("crew_id") in chases),
+                "can_undo_verify": closed_ext and (lead or team or own),
                 # Newly prioritised: only that SWCI's leads accept or send back — not the Risk team.
                 "can_ack": r["state"] == "open" and r["status"] == "assigned" and swci,
                 "can_sign": reported and lead and (r["status_by"] or "").lower() != p.user_id.lower(),
@@ -666,12 +690,19 @@ class WorkPriorities:
                         work_update.c.priority_id.in_(ids[i:i + 1000]), work_update.c.comment.isnot(None),
                         work_update.c.action.notin_(QUIET_ACTIONS)).order_by(work_update.c.id)).all():
                     last[u[0]] = u[1]
+        chased: dict[int, list] = {}
+        for i in range(0, len(ids), 1000):
+            for pid, n, at in conn.execute(select(work_update.c.priority_id, func.count(), func.max(work_update.c.at)).where(
+                    work_update.c.priority_id.in_(ids[i:i + 1000]), work_update.c.action == "chased").group_by(work_update.c.priority_id)).all():
+                chased[pid] = [n, at]
         for o in out:
             o["last_comment"] = last.get(o["id"])
+            n, at = chased.get(o["id"], [0, None])
+            o["chased"], o["chased_at"] = n, _iso(at)
         return out
 
     def _select(self):
-        return select(wp, application.c.swci, application.c.name.label("app_name"), application.c.crew, application.c.stream_id).select_from(
+        return select(wp, application.c.swci, application.c.name.label("app_name"), application.c.crew, application.c.crew_id, application.c.stream_id).select_from(
             wp.join(application, application.c.id == wp.c.application_id))
 
     def items(self, p: Principal, app_id: int | None = None, *, only: str = "", person: str = "", done: bool = True) -> dict:
@@ -732,7 +763,44 @@ class WorkPriorities:
                                                   .order_by(work_update.c.id.desc())).mappings()]
             o["subject"] = self._subject(conn, p, r)
             o["names"] = self._people_names(conn, [o], [u["actor"] for u in o["updates"]])
+            o["mentionable"] = self._mentionable(conn, r)
             return o
+
+    def _mentionable(self, conn, r: dict) -> list[dict]:
+        """Who may be @mentioned on an item: the people who can see it and work on it. Never the whole directory."""
+        crew_id = conn.execute(select(application.c.crew_id).where(application.c.id == r["application_id"])).scalar()
+        users = {x["user_id"].lower() for x in self._leads(conn, r["application_id"]).get(r["application_id"], [])}
+        if r["stream_id"]:
+            users |= {u.lower() for (u,) in conn.execute(select(team_member.c.user_id).where(team_member.c.team_id == r["stream_id"]))}
+        if crew_id:
+            users |= {u.lower() for (u,) in conn.execute(select(crew_member.c.user_id).where(crew_member.c.crew_id == crew_id))}
+        users |= {u.lower() for (u,) in conn.execute(select(work_update.c.actor).where(
+            work_update.c.priority_id == r["id"], work_update.c.action == "discussed")).all()}
+        users |= {r["assigned_by"].lower()} if r["assigned_by"] else set()
+        return [{"user_id": u.lower(), "display_name": n} for u, n in conn.execute(
+            select(app_user.c.user_id, app_user.c.display_name).where(func.lower(app_user.c.user_id).in_(sorted(users) or [""]),
+                                                                    app_user.c.active == True).order_by(app_user.c.display_name))]  # noqa: E712
+
+    def discuss(self, p: Principal, pid: int, text: str | None) -> dict:
+        """A comment on an item, from anyone who can see it. @login tells that person; the SWCI lead, whoever
+        prioritised it and earlier commenters hear about it too. It is talk, so it never counts as progress or in a score."""
+        text = self._note(text, 2000)
+        if not text:
+            raise ValidationFailed("Write a comment.", [field_error("body", "Required")])
+        with self.db.begin() as conn:
+            r = self._load(conn, p, pid)
+            people = {x["user_id"] for x in self._mentionable(conn, r)}
+            named = {m.lower().rstrip(".-") for m in MENTION.findall(text)} & people
+            talked = {u.lower() for (u,) in conn.execute(select(work_update.c.actor).where(
+                work_update.c.priority_id == pid, work_update.c.action == "discussed")).all()}
+            self._log(conn, pid, p, "discussed", r["status"], text)
+            audit.write(conn, actor=p.user_id, entity_type="work_priority", entity_id=pid, action="commented", reason=text[:1000])
+            where = "%s · %s" % (r["swci"], r["label"])
+            me = conn.execute(select(app_user.c.display_name).where(func.lower(app_user.c.user_id) == p.user_id.lower())).scalar() or p.display_name
+            notify(conn, named, kind="work", risk_id=None, actor=p.user_id, title="%s mentioned you · %s" % (me, where), body=text[:1000])
+            rest = ({u.lower() for u in self._who(conn, r)} | talked | ({r["assigned_by"].lower()} if r["assigned_by"] else set())) & people
+            notify(conn, rest - named, kind="work", risk_id=None, actor=p.user_id, title="%s commented · %s" % (me, where), body=text[:1000])
+        return self.detail(p, pid)
 
     def _subject(self, conn, p: Principal, r: dict) -> dict | None:
         """Read-only snapshot. None when the item left this application (moved, archived, deleted):
@@ -840,7 +908,8 @@ class WorkPriorities:
                 notify(conn, [u], kind="work", risk_id=None, actor=p.user_id, title="%s · %d item%s for you, %s %s" % (
                     a["swci"], len(ds), "" if len(ds) == 1 else "s", "by" if len(set(ds)) == 1 else "first due", min(ds).isoformat()), body=note)
             made = [dict(x) for x in conn.execute(select(wp.c.id, wp.c.application_id, wp.c.assignee).where(wp.c.id.in_(ids))).mappings()]
-            return {"ids": ids, "notified": sorted(told), "emailed": self._queue(conn, p, "work", made, body.get("email"))}
+            # In Lego at once; the email waits for "Notify SWCI leads" (only what changed since they were last emailed).
+            return {"ids": ids, "notified": sorted(told), "emailed": []}
 
     def _cas(self, conn, r: dict, version, vals: dict) -> None:
         if version is None:
@@ -879,11 +948,9 @@ class WorkPriorities:
                         r["swci"], r["label"], now_for["due_date"].isoformat()), body=r["title"])
                     notify(conn, set(self._who(conn, r)) - {vals["assignee"]}, kind="work", risk_id=None, actor=p.user_id,
                            title="%s · %s was given to %s" % (r["swci"], r["label"], vals["assignee"]), body=r["title"])
-                    self._queue(conn, p, "work", [now_for])
                 elif "due_date" in vals:
                     notify(conn, self._who(conn, now_for), kind="work", risk_id=None, actor=p.user_id,
                            title="%s · %s is now due %s" % (r["swci"], r["label"], vals["due_date"].isoformat()), body=r["title"])
-                    self._queue(conn, p, "moved", [now_for])
         return self.detail(p, pid)
 
     def reorder(self, p: Principal, app_id: int, ids: list[int]) -> dict:
@@ -911,6 +978,21 @@ class WorkPriorities:
             notify(conn, self._who(conn, r), kind="work", risk_id=None, actor=p.user_id,
                    title="%s · %s is no longer a priority" % (r["swci"], r["label"]), body=why or r["title"])
 
+    def withdraw_many(self, p: Principal, body: dict) -> dict:
+        """Pull back many at once (prioritised by mistake): each goes back to To prioritise, one reason for all.
+        Each item on its own, with the same checks as one at a time, so one that changed meanwhile doesn't stop the rest."""
+        refs = body.get("items") or []
+        if not refs or len(refs) > 500:
+            raise ValidationFailed("Choose 1 to 500 items.", [field_error("items", "1 to 500 items")])
+        done, failed = [], []
+        for ref in refs:
+            try:
+                self.withdraw(p, int(ref["id"]), {"version": ref.get("version"), "comment": body.get("comment")})
+                done.append(int(ref["id"]))
+            except (Conflict, Forbidden, NotFound, ValidationFailed) as e:
+                failed.append({"id": int(ref["id"]), "error": e.message})
+        return {"done": done, "failed": failed}
+
     # ── my work, and alerts from the risk team ───────────────────────
 
     def _people_names(self, conn, items: list[dict], extra=()) -> dict[str, str]:
@@ -932,20 +1014,49 @@ class WorkPriorities:
                     l["is_default"] and l["user_id"] == p.user_id.lower() for l in leads.get(a["id"], [])) else "delegate",
                  "people": [{"display_name": l["display_name"], "is_default": l["is_default"]} for l in leads.get(a["id"], [])]} for a in mine]}
 
-    def alert(self, p: Principal, body: dict) -> dict:
-        """In-Lego alert: each SWCI lead gets one notice covering all their open items in the chosen SWCIs."""
+    def _alerted(self, conn, p: Principal, body: dict) -> tuple[list[int], dict[str, list[dict]]]:
+        """The SWCIs of an alert and, per SWCI lead, their open items in them (only ``items``, when given)."""
         ids = list(dict.fromkeys(body.get("application_ids") or []))
         if not ids or len(ids) > 500:
             raise ValidationFailed("Choose 1 to 500 SWCIs.", [field_error("application_ids", "choose some SWCIs")])
+        only = {int(x) for x in body.get("items") or []}
+        per: dict[str, list[dict]] = {}
+        for aid in ids:
+            a = self._app(conn, aid)
+            self._need_manage(conn, p, a)
+            for r in self._email_rows(conn, aid, None):
+                if only and r["id"] not in only:
+                    continue
+                for u in self._who(conn, r):
+                    per.setdefault(u, []).append(r)
+        return ids, per
+
+    def alert_preview(self, p: Principal, body: dict) -> dict:
+        """The email an alert would send, as the first lead would get it, with everyone it would go to."""
+        msg = self._note(body.get("message"))
+        with self.db.read() as conn:
+            ids, per = self._alerted(conn, p, body)
+            s = mail_settings(conn)
+            rows = list({r["id"]: r for xs in per.values() for r in xs}.values())
+            to: dict[str, str] = {}
+            for aid in ids:
+                xs = [r for r in rows if r["application_id"] == aid]
+                if xs:
+                    to.update(self._recipients(conn, self._app(conn, aid), xs))
+            first = min(per) if per else None
+            name = first and (conn.execute(select(app_user.c.display_name).where(func.lower(app_user.c.user_id) == first)).scalar() or first)
+        mail = self.work_mail(per[first] if first else [], "alert", base=s["base"], preview=True, by=p.display_name, said=msg) if first else \
+            {"subject": "Lego · alert", "html": "", "text": ""}
+        return dict(mail, recipients=[{"email": e, "name": n} for e, n in sorted(to.items())], leads=len(per), sample=name,
+                    blocked="Nothing open to alert about." if not rows else "No one to send to: these SWCIs have no lead with an email." if not to
+                    else OFF if not s["on"] else None)
+
+    def alert(self, p: Principal, body: dict) -> dict:
+        """Alert: each SWCI lead gets one notice in Lego covering all their open items in the chosen SWCIs, and with
+        ``email`` also an email of them with the message."""
         msg, t0 = self._note(body.get("message")), today()
         with self.db.begin() as conn:
-            per: dict[str, list[dict]] = {}
-            for aid in ids:
-                a = self._app(conn, aid)
-                self._need_manage(conn, p, a)
-                for r in self._email_rows(conn, aid, None):
-                    for u in self._who(conn, r):
-                        per.setdefault(u, []).append(r)
+            ids, per = self._alerted(conn, p, body)
             told = []
             for u, rows in sorted(per.items()):
                 late = sum(1 for r in rows if r["due_date"] < t0)
@@ -958,7 +1069,9 @@ class WorkPriorities:
                 self._log(conn, pid, p, "alerted", None, msg)
             audit.write(conn, actor=p.user_id, entity_type="application", entity_id=ids[0], action="work_alerted", changes=[
                 {"field": "applications", "old": None, "new": ids}, {"field": "people", "old": None, "new": told}], reason=msg)
-            return {"notified": told, "items": len({r["id"] for rows in per.values() for r in rows})}
+            rows = list({r["id"]: r for xs in per.values() for r in xs}.values())
+            emailed = self._queue(conn, p, "alert", rows, override=True) if body.get("email") else []
+            return {"notified": told, "items": len(rows), "emailed": emailed}
 
     # ── SWCI lead reports, risk lead signs off ───────────────────────
 
@@ -999,29 +1112,145 @@ class WorkPriorities:
             r = self._load(conn, p, pid)
             if not (r["application_id"] in self._my_apps(conn, p) or self._can_manage(conn, p, r)):
                 raise Forbidden("Only this application's SWCI leads and risk leads can update its work.")
-            if r["status"] == "verify":
-                raise Conflict("This item is with the Risk team for external verification.")
             reportable = {k: v for k, v in STATUSES.items() if k != "verify"}
             if st not in reportable:
                 raise ValidationFailed("Choose a status.", [field_error("status", "unknown status")])
             if st in NEED_COMMENT and not comment:
                 raise ValidationFailed("Add a comment.", [field_error(
                     "comment", "Say what is blocking it" if st == "blocked" else "Say why it isn't needed")])
-            if st == r["status"] and not comment:
+            # An initiative row the SWCI lead reports finished goes straight to the Risk team's Verify queue (no separate
+            # sign-off): what they reported is kept in reported_status. Prioritised risks still wait for a lead's sign-off.
+            to_verify = r["kind"] == "item" and st in REPORTED
+            now_st = "verify" if to_verify else st
+            was = r["reported_status"] if r["status"] == "verify" else r["status"]
+            if st == was and not comment:
                 raise ValidationFailed("Nothing to save.", [field_error("comment", "Change the status or add a comment")])
-            vals = {"status": st}
-            if st != r["status"]:
+            vals = {"status": now_st, "reported_status": st if to_verify else None}
+            if st != was:
                 vals.update(status_by=p.user_id, status_at=utcnow())
             self._cas(conn, r, body.get("version"), vals)
-            self._log(conn, pid, p, "status" if st != r["status"] else "comment", st, comment)
+            self._log(conn, pid, p, "status" if st != was else "comment", st, comment)
             audit.write(conn, actor=p.user_id, entity_type="work_priority", entity_id=pid,
-                        action="status_changed" if st != r["status"] else "commented",
-                        changes=[{"field": "status", "old": r["status"], "new": st}], reason=comment)
-            to = {r["assigned_by"]} | self._stream_leads(conn, r["stream_id"])
-            if st != r["status"] and (st in REPORTED or st == "blocked"):
+                        action="status_changed" if st != was else "commented",
+                        changes=[{"field": "status", "old": r["status"], "new": now_st}] + ([{"field": "reported", "old": None, "new": st}] if to_verify else []),
+                        reason=comment)
+            if st != was and (st in REPORTED or st == "blocked"):
+                to = {r["assigned_by"]} | self._stream_leads(conn, r["stream_id"]) | (self._verifiers(conn, r) if to_verify else set())
                 notify(conn, to, kind="work", risk_id=None, actor=p.user_id, title="%s · %s: %s%s" % (
-                    r["swci"], r["label"], STATUSES[st], " — please sign off" if st in REPORTED else ""), body=comment)
+                    r["swci"], r["label"], STATUSES[st], " — please verify externally" if to_verify else " — please sign off" if st in REPORTED else ""), body=comment)
         return self.detail(p, pid)
+
+    def _verifiers(self, conn, r) -> set[str]:
+        """Who checks an initiative row in the external system: the initiative's assignees (Risk team)."""
+        if r["kind"] != "item":
+            return set()
+        iid = conn.execute(select(initiative_item.c.initiative_id).where(initiative_item.c.id == r["ref_id"])).scalar()
+        return {u for u, in conn.execute(select(initiative_owner.c.user_id).where(initiative_owner.c.initiative_id == iid))} if iid else set()
+
+    def report_many(self, p: Principal, body: dict) -> dict:
+        """A SWCI lead sets the same status on many items at once (one comment for all). Each item on its own, with
+        the same checks as one at a time, so one that changed meanwhile doesn't stop the rest."""
+        refs = body.get("items") or []
+        if not refs or len(refs) > 500:
+            raise ValidationFailed("Choose 1 to 500 items.", [field_error("items", "1 to 500 items")])
+        st, comment = body.get("status"), self._note(body.get("comment"), 2000)
+        if st not in STATUSES or st == "verify":
+            raise ValidationFailed("Choose a status.", [field_error("status", "unknown status")])
+        if st in NEED_COMMENT and not comment:
+            raise ValidationFailed("Add a comment.", [field_error("comment", "Say what is blocking them" if st == "blocked" else "Say why they aren't needed")])
+        done, failed = [], []
+        for ref in refs:
+            try:
+                self.report(p, int(ref["id"]), {"version": ref.get("version"), "status": st, "comment": comment})
+                done.append(int(ref["id"]))
+            except (Conflict, Forbidden, NotFound, ValidationFailed) as e:
+                failed.append({"id": int(ref["id"]), "error": e.message})
+        return {"done": done, "failed": failed, "status": st}
+
+    def chase(self, p: Principal, body: dict) -> dict:
+        """The Risk team chases SWCI leads on work not yet reported (not started, in progress, blocked): each item's lead
+        gets an in-app notice and an email, and the chase is kept in its history (it shows on the SWCI's scorecard)."""
+        refs = [int(x["id"] if isinstance(x, dict) else x) for x in (body.get("items") or [])]
+        note = self._note(body.get("note"), 1000)
+        if not refs or len(refs) > 500:
+            raise ValidationFailed("Choose 1 to 500 items.", [field_error("items", "1 to 500 items")])
+        done, failed, rows = [], [], []
+        now = utcnow()
+        with self.db.begin() as conn:
+            last = {pid: at for pid, at in conn.execute(select(work_update.c.priority_id, func.max(work_update.c.at)).where(
+                work_update.c.priority_id.in_(refs), work_update.c.action == "chased").group_by(work_update.c.priority_id)).all()}
+            led = self._crews_led(conn, p)
+            for pid in refs:
+                try:
+                    try:
+                        r = self._load(conn, p, pid)
+                    except NotFound:            # a crew lead outside the stream still chases their crew's SWCIs
+                        r = dict(conn.execute(self._select().where(wp.c.id == pid, wp.c.state != "withdrawn")).mappings().first() or {})
+                        if not r or r["crew_id"] not in led:
+                            raise
+                    if not self._can_chase(conn, p, r):
+                        raise Forbidden("Only the risk team, stream leads, crew leads and admins can chase.")
+                    if r["state"] != "open" or r["status"] not in CHASEABLE:
+                        raise Conflict("Only work that is not reported yet can be chased.")
+                    if last.get(pid) and now - last[pid] < CHASE_GAP:
+                        raise Conflict("Chased less than an hour ago.")
+                    self._log(conn, pid, p, "chased", r["status"], note)
+                    audit.write(conn, actor=p.user_id, entity_type="work_priority", entity_id=pid, action="chased", reason=note)
+                    notify(conn, set(self._who(conn, r)), kind="work", risk_id=None, actor=p.user_id,
+                           title="%s · %s: the risk team is chasing this — please update it" % (r["swci"], r["label"]), body=note or r["title"])
+                    rows.append(r)
+                    done.append(pid)
+                except (Conflict, Forbidden, NotFound) as e:
+                    failed.append({"id": pid, "error": e.message})
+            emailed = self._queue(conn, p, "chase", rows)
+        return {"done": done, "failed": failed, "emailed": emailed}
+
+    def undo_verify(self, p: Principal, pid: int, body: dict) -> dict:
+        """A "closed externally" made by mistake: the item goes back to Verify (open), with the reason on record."""
+        reason = self._note(body.get("reason") or body.get("comment"), 1000)
+        if not reason:
+            raise ValidationFailed("Say why it is not verified.", [field_error("reason", "A reason is required")])
+        with self.db.begin() as conn:
+            r = self._load(conn, p, pid)
+            if not self._can_manage_priority(conn, p, r):
+                raise Forbidden("Only the risk team, stream leads and admins can do this.")
+            x = conn.execute(select(initiative_item).where(initiative_item.c.id == r["ref_id"])).mappings().first() if r["kind"] == "item" else None
+            if r["state"] != "done" or not x or x["external_status"] != "closed":
+                raise Conflict("Only an item closed externally can be put back to Verify.")
+            now = utcnow()
+            if body.get("version") is None:
+                raise ValidationFailed("version is required.", [field_error("version", "is required")])
+            # Its own check: the shared one (_cas) only changes open work, and this one is done.
+            if not conn.execute(update(wp).where(wp.c.id == pid, wp.c.version == int(body["version"]), wp.c.state == "done").values(
+                    version=r["version"] + 1, state="open", status="verify", reported_status=r["reported_status"] or r["status"],
+                    signed_by=None, signed_at=None)).rowcount:
+                raise Conflict("This item was changed by someone else. Reload and try again.")
+            conn.execute(update(initiative_item).where(initiative_item.c.id == r["ref_id"]).values(
+                external_status=None, external_checked_at=None, external_checked_by=None, external_note=None,
+                status="in_progress" if x["status"] == "done" else x["status"], updated_at=now, updated_by=p.user_id, version=initiative_item.c.version + 1))
+            audit.write(conn, actor=p.user_id, entity_type="initiative_item", entity_id=r["ref_id"], action="updated", reason="Verification undone: " + reason,
+                        changes=[{"field": "external_status", "old": "closed", "new": None}, {"field": "external_note", "old": x["external_note"], "new": None}])
+            self._log(conn, pid, p, "verify_undone", "verify", reason)
+            audit.write(conn, actor=p.user_id, entity_type="work_priority", entity_id=pid, action="verify_undone", reason=reason,
+                        changes=[{"field": "state", "old": "done", "new": "open"}, {"field": "status", "old": r["status"], "new": "verify"}])
+            notify(conn, set(self._who(conn, r)) | {x["external_checked_by"]} | self._verifiers(conn, r), kind="work", risk_id=None, actor=p.user_id,
+                   title="%s · %s back to Verify: the external check was undone" % (r["swci"], r["label"]), body=reason)
+        return self.detail(p, pid)
+
+    def undo_verify_many(self, p: Principal, body: dict) -> dict:
+        refs = body.get("items") or []
+        if not refs or len(refs) > 500:
+            raise ValidationFailed("Choose 1 to 500 items.", [field_error("items", "1 to 500 items")])
+        done, failed = [], []
+        for ref in refs:
+            try:
+                self.undo_verify(p, int(ref["id"]), {"version": ref.get("version"), "reason": body.get("reason")})
+                done.append(int(ref["id"]))
+            except (Conflict, Forbidden, NotFound) as e:
+                failed.append({"id": int(ref["id"]), "error": e.message})
+            except ValidationFailed:
+                raise
+        return {"done": done, "failed": failed}
 
     @staticmethod
     def _stream_leads(conn, sid: int | None) -> set[str]:
@@ -1065,7 +1294,8 @@ class WorkPriorities:
         return self.detail(p, pid)
 
     def external_check(self, p: Principal, pid: int, body: dict) -> dict:
-        """Risk team records whether the external system still shows the item open or closed."""
+        """Risk team checks the external system. Closed there: the item is done, in one step.
+        Still open: back to the SWCI lead as in progress, with the reason."""
         st, note = (body.get("status") or "").strip().lower(), self._note(body.get("note") or body.get("comment"), 1000)
         if st not in EXTERNAL:
             raise ValidationFailed("Choose open or closed.", [field_error("status", "open or closed")])
@@ -1093,21 +1323,77 @@ class WorkPriorities:
                                  {"field": "external_note", "old": x["external_note"], "new": note}],
                         reason="External system check")
             if st == "open":
-                self._cas(conn, r, body.get("version"), {"status": "in_progress", "status_by": p.user_id, "status_at": now})
+                self._cas(conn, r, body.get("version"), {"status": "in_progress", "status_by": p.user_id, "status_at": now, "reported_status": None})
                 self._log(conn, pid, p, "external_open", "in_progress", note)
                 audit.write(conn, actor=p.user_id, entity_type="work_priority", entity_id=pid, action="external_open",
                             changes=[{"field": "status", "old": "verify", "new": "in_progress"}], reason=note)
                 notify(conn, set(self._who(conn, r)), kind="work", risk_id=None, actor=p.user_id,
                        title="%s · %s still open externally — sent back" % (r["swci"], r["label"]), body=note)
             else:
-                self._cas(conn, r, body.get("version"), {})  # version bump / conflict check only
                 self._log(conn, pid, p, "external_closed", "verify", note)
                 audit.write(conn, actor=p.user_id, entity_type="work_priority", entity_id=pid, action="external_closed",
                             changes=[{"field": "external_status", "old": x["external_status"], "new": "closed"}], reason=note)
+                self._finish(conn, p, pid, r, x, body.get("version"), note)
         return self.detail(p, pid)
 
+    def verify_many(self, p: Principal, body: dict) -> dict:
+        """The Verify queue: close many items externally (they are done), or send them back as still open.
+        Each item on its own, so one that changed meanwhile doesn't stop the rest."""
+        st, note = (body.get("status") or "").strip().lower(), self._note(body.get("note"), 1000)
+        if st not in EXTERNAL:
+            raise ValidationFailed("Choose open or closed.", [field_error("status", "open or closed")])
+        if st == "open" and not note:
+            raise ValidationFailed("Say what is still open externally.", [
+                field_error("note", "A reason is required when the external system still shows open")])
+        refs = body.get("items") or []
+        if not refs or len(refs) > 500:
+            raise ValidationFailed("Choose 1 to 500 items.", [field_error("items", "1 to 500 items")])
+        done, failed = [], []
+        for ref in refs:
+            try:
+                self.external_check(p, int(ref["id"]), {"version": ref.get("version"), "status": st, "note": note})
+                done.append(int(ref["id"]))
+            except (Conflict, Forbidden, NotFound, ValidationFailed) as e:
+                failed.append({"id": int(ref["id"]), "error": e.message})
+        return {"done": done, "failed": failed, "status": st}
+
+    def sign_off_many(self, p: Principal, body: dict) -> dict:
+        """Sign off many reported items at once (accept), or send them all back with one reason. Each item goes through
+        the same checks as one at a time (stream risk lead or admin, not your own report, unchanged since you looked),
+        on its own, so one that changed meanwhile doesn't stop the rest."""
+        accept, comment = bool(body.get("accept")), self._note(body.get("comment"), 2000)
+        if not accept and not comment:
+            raise ValidationFailed("Say what is missing.", [field_error("comment", "A reason is required to send them back")])
+        refs = body.get("items") or []
+        if not refs or len(refs) > 500:
+            raise ValidationFailed("Choose 1 to 500 items.", [field_error("items", "1 to 500 items")])
+        done, failed = [], []
+        for ref in refs:
+            try:
+                self.sign_off(p, int(ref["id"]), {"version": ref.get("version"), "accept": accept, "comment": comment})
+                done.append(int(ref["id"]))
+            except (Conflict, Forbidden, NotFound, ValidationFailed) as e:
+                failed.append({"id": int(ref["id"]), "error": e.message})
+        return {"done": done, "failed": failed, "accept": accept}
+
+    def _finish(self, conn, p: Principal, pid: int, r, x, version, comment: str | None) -> None:
+        """The item is done: closed externally and checked by the Risk team."""
+        now = utcnow()
+        self._cas(conn, r, version, {"state": "done", "signed_by": p.user_id, "signed_at": now,
+                                     **({"status": r["reported_status"]} if r["status"] == "verify" and r["reported_status"] else {})})
+        if x["status"] != "done":
+            conn.execute(update(initiative_item).where(initiative_item.c.id == r["ref_id"]).values(
+                status="done", updated_at=now, updated_by=p.user_id, version=initiative_item.c.version + 1))
+            audit.write(conn, actor=p.user_id, entity_type="initiative_item", entity_id=r["ref_id"], action="updated",
+                        changes=[{"field": "status", "old": x["status"], "new": "done"}], reason="External verify complete")
+        self._log(conn, pid, p, "completed", r["status"], comment)
+        audit.write(conn, actor=p.user_id, entity_type="work_priority", entity_id=pid, action="completed",
+                    changes=[{"field": "state", "old": "open", "new": "done"}], reason=comment)
+        notify(conn, set(self._who(conn, r)) | {r["status_by"], r["signed_by"]}, kind="work", risk_id=None, actor=p.user_id,
+               title="%s · %s closed externally, done" % (r["swci"], r["label"]), body=comment or r["title"])
+
     def complete_item(self, p: Principal, pid: int, body: dict) -> dict:
-        """Finish a verified initiative row after the Risk team confirmed external closed."""
+        """Finish a row recorded as external closed before closing became one step (external_check now finishes it)."""
         comment = self._note(body.get("comment"), 2000)
         with self.db.begin() as conn:
             r = self._load(conn, p, pid)
@@ -1119,18 +1405,7 @@ class WorkPriorities:
                 initiative_item.c.id == r["ref_id"], initiative_item.c.application_id == r["application_id"])).mappings().first()
             if not x or x["external_status"] != "closed":
                 raise Conflict("Confirm the external system shows closed before marking complete.")
-            now = utcnow()
-            self._cas(conn, r, body.get("version"), {"state": "done", "signed_by": p.user_id, "signed_at": now})
-            if x["status"] != "done":
-                conn.execute(update(initiative_item).where(initiative_item.c.id == r["ref_id"]).values(
-                    status="done", updated_at=now, updated_by=p.user_id, version=initiative_item.c.version + 1))
-                audit.write(conn, actor=p.user_id, entity_type="initiative_item", entity_id=r["ref_id"], action="updated",
-                            changes=[{"field": "status", "old": x["status"], "new": "done"}], reason="External verify complete")
-            self._log(conn, pid, p, "completed", r["status"], comment)
-            audit.write(conn, actor=p.user_id, entity_type="work_priority", entity_id=pid, action="completed",
-                        changes=[{"field": "state", "old": "open", "new": "done"}], reason=comment)
-            notify(conn, set(self._who(conn, r)) | {r["status_by"], r["signed_by"]}, kind="work", risk_id=None, actor=p.user_id,
-                   title="%s · %s marked complete" % (r["swci"], r["label"]), body=comment or r["title"])
+            self._finish(conn, p, pid, r, x, body.get("version"), comment)
         return self.detail(p, pid)
 
     # ── email ────────────────────────────────────────────────────────
@@ -1180,7 +1455,7 @@ class WorkPriorities:
         return rows
 
     def work_mail(self, rows: list[dict], kind: str, *, base: str, preview: bool, by: str | None = None, message: str | None = None,
-                  title: str | None = None) -> dict:
+                  title: str | None = None, said: str | None = None) -> dict:
         """The email about prioritised items: each with its date, lead, note and all its details."""
         rows = sorted(rows, key=lambda r: (r["due_date"], r["swci"], r["rank"]))
         t0, n = today(), len(rows)
@@ -1194,12 +1469,19 @@ class WorkPriorities:
             "work": ("%s to work on · %s" % (items, where), "%s prioritised %s for you in Lego. Please accept, and keep the status up to date until done." % (who, these),
                      "%s · %s to work on" % (where, items)),
             "moved": ("New date · %s" % where, "%s changed the date of %s." % (who, these), "%s · new date for %s" % (where, items)),
+            "chase": ("Chased · %s" % items, "%s is chasing %s. Please update the status in Lego, or report it done if it is." % (who, these),
+                      "%s · chased: %s" % (where, items)),
             "reminder": ("Reminder · %s" % items, "%s %s due soon or overdue. Update the status in Lego when %s." % (these.capitalize(), "is" if n == 1 else "are", they),
                          "reminder · %s%s" % (items, " (%d overdue)" % late if late else " due soon")),
+            "escalate": ("Escalated · %s overdue" % items, "", "escalated: %s overdue, not reported · %s" % (items, where)),
+            "alert": ("Alert · %s to work on%s" % (items, " (%d overdue)" % late if late else ""),
+                      "%s sent you an alert about %s. Please update the status in Lego, or report %s done if %s." % (
+                          who, these, "it" if n == 1 else "them", "it is" if n == 1 else "they are"),
+                      "%s · alert: %s open%s" % (where, items, " (%d overdue)" % late if late else "")),
         }[kind]
         intro = message or intro
-        # With the risk register on, /my is another page for everyone but SWCI leads.
-        path = "/work" if self.settings.features.risks else "/my"
+        # With the risk register on, /my is another page for everyone but SWCI leads. Escalations go to stream leads.
+        path = "/work" if self.settings.features.risks or kind == "escalate" else "/my"
         link = base + path if base else ""
 
         def when(r):
@@ -1211,6 +1493,11 @@ class WorkPriorities:
             out = [("Due", when(r)), ("Lead", r["assignee_name"]), ("Status", STATUSES[r["status"]])] + ([("Note", r["note"])] if r["note"] else [])
             return out + [(f["label"], f["value"]) for f in r["fields"]]
         text, html_parts, shown = [title or head, "", intro, ""], [], rows[:MAIL_ITEMS]
+        if said:        # in the sender's own words, before the items
+            text[3:3] = ["%s wrote:" % who, said, ""]
+            html_parts.append('<div style="margin:0 0 16px;padding:12px 16px;border-left:3px solid #c40000;background:#fff7f7;border-radius:6px;">'
+                              '<div style="font-size:12px;color:#6b7280;margin-bottom:4px;">%s wrote</div>'
+                              '<div style="font-size:14px;color:#111827;white-space:pre-wrap;">%s</div></div>' % (esc(who), esc(said)))
 
         def url_of(r):
             return "%s%s?item=%d" % (base, path, r["id"]) if base and r["id"] and path == "/my" else link
@@ -1226,7 +1513,7 @@ class WorkPriorities:
         if link:
             text += ["", "Open Lego: " + link]
         html = _shell(title=title or head, intro=intro, body_inner="".join(html_parts), base_url=base, logo=logo_src(for_preview=preview), cta_href=link,
-                      cta_label="Open my work", subtitle="Initiatives and SWCIs")
+                      cta_label="Open Priorities" if kind == "escalate" else "Open my work", subtitle="Initiatives and SWCIs")
         return {"text": "\n".join(text), "html": html, "subject": "Lego · " + " ".join(subject.split())}
 
     @staticmethod
@@ -1364,6 +1651,213 @@ class WorkPriorities:
                 {"field": "recipients", "old": None, "new": sorted(to)}, {"field": "items", "old": None, "new": [r["id"] for r in rows]}], reason=msg)
         return out
 
+    # ── emails wait for "Notify SWCI leads": only what changed since each lead was last emailed ──
+
+    NOTICE_REMIND_AFTER = timedelta(hours=4)
+
+    def _notice_rows(self, conn, app_ids: list[int] | None = None) -> list[dict]:
+        """Work whose SWCI leads haven't been emailed what it is now: new, changed (date, lead, note) or removed."""
+        due_changed = or_(wp.c.notified_due.is_(None), wp.c.notified_due != wp.c.due_date)
+        lead_changed = func.coalesce(wp.c.notified_assignee, "") != func.coalesce(wp.c.assignee, "")
+        note_changed = func.coalesce(wp.c.notified_note, "") != func.coalesce(wp.c.note, "")
+        q = self._select().where(or_(
+            and_(wp.c.state == "open", wp.c.notified_at.is_(None), wp.c.status.in_(CHASEABLE)),
+            and_(wp.c.state == "open", wp.c.notified_at.is_not(None), or_(due_changed, lead_changed, note_changed)),
+            and_(wp.c.state == "withdrawn", wp.c.notified_at.is_not(None))))
+        if app_ids is not None:
+            q = q.where(wp.c.application_id.in_(app_ids or [-1]))
+        return [dict(r) for r in conn.execute(q.order_by(wp.c.application_id, wp.c.due_date, wp.c.rank)).mappings()]
+
+    def _notices(self, conn, p: Principal, app_ids: list[int] | None = None) -> list[dict]:
+        """Per SWCI the caller runs: what changed, and per person what their email would say."""
+        users = {u["user_id"].lower(): dict(u) for u in conn.execute(select(app_user).where(app_user.c.active == True)).mappings()}  # noqa: E712
+        names = {k: u["display_name"] for k, u in users.items()}
+        out, by_app = [], {}
+        for r in self._notice_rows(conn, app_ids):
+            by_app.setdefault(r["application_id"], []).append(r)
+        for aid, rows in by_app.items():
+            a = self._app(conn, aid)
+            try:
+                self._need_manage(conn, p, a)
+            except (Forbidden, NotFound):
+                continue
+            group = self._recipients(conn, a, []) if a["email_group_id"] else {}
+            group = {e: n for e, n in group.items() if e.lower() not in {(u.get("email") or "").lower() for u in users.values()}} if group else {}
+            people: dict[str, dict] = {}
+
+            def give(user_or_email: str | None, line: dict, *, email: str | None = None):
+                if email is None:
+                    u = users.get((user_or_email or "").lower())
+                    if not u or not (u.get("email") or "").strip():
+                        return
+                    email, name = u["email"].strip(), u["display_name"]
+                else:
+                    name = user_or_email or email
+                x = people.setdefault(email.lower(), {"email": email, "name": name, "lines": []})
+                x["lines"].append(line)
+            items = []
+            for r in rows:
+                was = []
+                if r["state"] == "withdrawn":
+                    change = "removed"
+                elif r["notified_at"] is None:
+                    change = "new"
+                else:
+                    change = "changed"
+                    if r["notified_due"] != r["due_date"]:
+                        was.append("due %s → %s" % (r["notified_due"].isoformat() if r["notified_due"] else "—", r["due_date"].isoformat()))
+                    if (r["notified_assignee"] or "") != (r["assignee"] or ""):
+                        was.append("lead %s → %s" % (names.get((r["notified_assignee"] or "").lower(), r["notified_assignee"] or "all leads"),
+                                                     names.get((r["assignee"] or "").lower(), r["assignee"] or "all leads")))
+                    if (r["notified_note"] or "") != (r["note"] or ""):
+                        was.append("note changed")
+                line = {"id": r["id"], "change": change, "swci": r["swci"], "label": r["label"], "title": r["title"],
+                        "due": r["due_date"].isoformat(), "was": "; ".join(was), "note": r["note"]}
+                items.append(line)
+                now_for = self._who(conn, r) if r["state"] == "open" else ([r["notified_assignee"]] if r["notified_assignee"] else self._people(conn, aid))
+                for u in now_for:
+                    give(u, line)
+                old = (r["notified_assignee"] or "").lower()
+                if change == "changed" and old and old != (r["assignee"] or "").lower():
+                    give(old, dict(line, change="handed_over", was="given to %s" % names.get((r["assignee"] or "").lower(), r["assignee"] or "all leads")))
+                for e, n in group.items():
+                    give(n, line, email=e)
+            counts = {k: sum(1 for i in items if i["change"] == k) for k in ("new", "changed", "removed")}
+            out.append({"application": {"id": aid, "swci": a["swci"], "name": a["name"]}, **counts, "items": items,
+                        "people": sorted(people.values(), key=lambda x: x["name"].lower()),
+                        "since": min((r["assigned_at"] for r in rows), default=None)})
+        return out
+
+    def notices(self, p: Principal, app_id: int | None = None) -> dict:
+        with self.db.read() as conn:
+            s = mail_settings(conn)
+            got = self._notices(conn, p, [app_id] if app_id else None)
+        total = sum(len(x["items"]) for x in got)
+        return {"items": [dict(x, since=x["since"].isoformat() + "Z" if x["since"] else None) for x in got], "total": total,
+                "people": len({pp["email"].lower() for x in got for pp in x["people"]}), "on": s["on"], "off_reason": None if s["on"] else OFF}
+
+    def _notice_mail(self, person: dict, base: str, by: str, message: str | None, preview: bool) -> dict:
+        lines = person["lines"]
+        t0 = today()
+        groups = [("new", "New for you"), ("changed", "Changed"), ("handed_over", "Given to someone else"), ("removed", "Taken off your list")]
+        n = {k: sum(1 for x in lines if x["change"] == k) for k, _ in groups}
+        bits = [("%d new" % n["new"]) if n["new"] else "", ("%d changed" % n["changed"]) if n["changed"] else "",
+                ("%d removed" % (n["removed"] + n["handed_over"])) if n["removed"] + n["handed_over"] else ""]
+        summary = ", ".join(b for b in bits if b)
+        swcis = sorted({x["swci"] for x in lines})
+        where = swcis[0] if len(swcis) == 1 else "%d SWCIs" % len(swcis)
+        subject = "%s · %s" % (where, summary)
+        intro = message or "%s updated what the risk team has prioritised for you. Here is what changed since the last email." % by
+        th = "padding:6px 8px;text-align:left;font-size:11px;color:#6b7280;border-bottom:1px solid #e5e7eb;"
+        td = "padding:7px 8px;font-size:13px;border-bottom:1px solid #f1f5f9;vertical-align:top;"
+        path = "/work" if self.settings.features.risks else "/my"
+        html_parts, text = [], [subject, "", intro, ""]
+        for k, label in groups:
+            xs = [x for x in lines if x["change"] == k]
+            if not xs:
+                continue
+            html_parts.append('<h3 style="margin:18px 0 6px;font-size:14px;color:#111827;">%s <span style="color:#9ca3af;font-weight:500">%d</span></h3>' % (esc(label), len(xs)))
+            def item(x):     # straight to the item where SWCI leads have their own page
+                return ('<a href="%s%s?item=%d" style="color:#111827">%s</a>' % (esc(base), path, x["id"], esc(x["label"]))
+                        if base and path == "/my" and k != "removed" and k != "handed_over" else esc(x["label"]))
+            rows_html = "".join('<tr><td style="%s"><b>%s</b></td><td style="%s">%s<br><span style="color:#6b7280">%s</span></td><td style="%s;white-space:nowrap">%s</td><td style="%s;color:#6b7280">%s</td></tr>' % (
+                td, esc(x["swci"]), td, item(x), esc(x["title"]), td, esc(x["due"]), td, esc(x["was"] or (x["note"] or ""))) for x in xs)
+            html_parts.append('<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%%;border-collapse:collapse"><tr><th style="%s">SWCI</th><th style="%s">Item</th><th style="%s">Due</th><th style="%s">%s</th></tr>%s</table>' % (
+                th, th, th, th, "What changed" if k != "new" else "Note", rows_html))
+            text.append(label + ":")
+            text += ["  - [%s] %s: %s (due %s)%s" % (x["swci"], x["label"], x["title"], x["due"], " — " + x["was"] if x["was"] else "") for x in xs]
+            text.append("")
+        link = base + path if base else ""
+        if link:
+            text.append("Open Lego: " + link)
+        html = _shell(title="Your priorities changed", intro=intro, body_inner="".join(html_parts), base_url=base, logo=logo_src(for_preview=preview),
+                      cta_href=link, cta_label="Open my work in Lego")
+        return {"subject": "Lego · " + subject, "text": "\n".join(text), "html": html}
+
+    def notice_preview(self, p: Principal, body: dict) -> dict:
+        app_ids = [int(x) for x in body.get("app_ids") or []] or None
+        msg = self._note(body.get("message"), 2000)
+        with self.db.read() as conn:
+            s = mail_settings(conn)
+            got = self._notices(conn, p, app_ids)
+        people: dict[str, dict] = {}
+        for x in got:
+            for pp in x["people"]:
+                y = people.setdefault(pp["email"].lower(), {"email": pp["email"], "name": pp["name"], "lines": []})
+                y["lines"] += pp["lines"]
+        out = []
+        for y in sorted(people.values(), key=lambda v: v["name"].lower()):
+            m = self._notice_mail(y, s["base"], p.display_name, msg, True)
+            out.append({"email": y["email"], "name": y["name"], "count": len(y["lines"]), "subject": m["subject"], "html": m["html"]})
+        return {"people": out, "items": sum(len(x["items"]) for x in got), "on": s["on"], "off_reason": None if s["on"] else OFF}
+
+    def notice_send(self, p: Principal, body: dict) -> dict:
+        """Email each person only their changes; then what they were told becomes the new baseline."""
+        app_ids = [int(x) for x in body.get("app_ids") or []] or None
+        msg = self._note(body.get("message"), 2000)
+        with self.db.read() as conn:
+            s = mail_settings(conn)
+            got = self._notices(conn, p, app_ids)
+        if not got:
+            raise ValidationFailed("Nothing has changed since the SWCI leads were last emailed.", [field_error("items", "nothing to send")])
+        if not s["on"]:
+            raise ValidationFailed(OFF, [field_error("email", OFF)])
+        people: dict[str, dict] = {}
+        for x in got:
+            for pp in x["people"]:
+                y = people.setdefault(pp["email"].lower(), {"email": pp["email"], "name": pp["name"], "lines": []})
+                y["lines"] += pp["lines"]
+        sent, failed = [], []
+        mails = {k: self._notice_mail(y, s["base"], p.display_name, msg, False) for k, y in people.items()}
+        for k, y in people.items():
+            m = mails[k]
+            try:
+                send_email(s["cfg"], to=[y["email"]], subject=m["subject"], body=m["text"], html=m["html"], inline_images={LOGO_CID: (lego_mark_png(), "image/png")})
+                sent.append(y["email"])
+            except Exception as exc:  # noqa: BLE001 - one bad address must not stop the others
+                failed.append({"email": y["email"], "error": str(exc)[:300]})
+        told_ids = sorted({line["id"] for k, y in people.items() if y["email"] in sent for line in y["lines"]})
+        all_ids = sorted({i["id"] for x in got for i in x["items"]})
+        # Items nobody could be emailed about (no lead with an address) also count as told: there is no one to tell.
+        nobody = [i for i in all_ids if not any(i in {ln["id"] for ln in y["lines"]} for y in people.values())]
+        done_ids = sorted(set(told_ids) | set(nobody))
+        now = utcnow()
+        with self.db.begin() as conn:
+            for k, y in people.items():
+                m = mails[k]
+                record(conn, "notice", [y["email"]], m["subject"], p.user_id, refs=[ln["id"] for ln in y["lines"]],
+                       ok=y["email"] in sent, detail=next((f["error"] for f in failed if f["email"] == y["email"]), None), body=m["html"])
+            if done_ids:
+                for r in conn.execute(select(wp.c.id, wp.c.state, wp.c.due_date, wp.c.assignee, wp.c.note).where(wp.c.id.in_(done_ids))).mappings().all():
+                    vals = ({"notified_at": None, "notified_due": None, "notified_assignee": None, "notified_note": None} if r["state"] == "withdrawn" else
+                            {"notified_at": now, "notified_due": r["due_date"], "notified_assignee": r["assignee"], "notified_note": r["note"]})
+                    conn.execute(update(wp).where(wp.c.id == r["id"]).values(**vals))
+                    if r["state"] == "open":
+                        self._log(conn, r["id"], p, "emailed", None, msg)
+            audit.write(conn, actor=p.user_id, entity_type="work_notice", entity_id=now.strftime("%Y%m%d%H%M%S"), action="notified", reason=msg,
+                        changes=[{"field": "people", "old": None, "new": sent}, {"field": "items", "old": None, "new": done_ids}])
+        return {"sent": sent, "failed": failed, "items": len(done_ids)}
+
+    def notice_reminders(self) -> int:
+        """Changes not emailed for a while: a gentle in-app reminder to whoever made them (once a day). Never emails SWCI leads."""
+        now, n = utcnow(), 0
+        with self.db.begin() as conn:
+            rows = self._notice_rows(conn)
+            who: dict[str, int] = {}
+            for r in rows:
+                if r["assigned_at"] and now - r["assigned_at"] >= self.NOTICE_REMIND_AFTER and r["assigned_by"]:
+                    who[r["assigned_by"].lower()] = who.get(r["assigned_by"].lower(), 0) + 1
+            day0 = now.replace(hour=0, minute=0, second=0, microsecond=0)
+            for u, k in who.items():
+                seen = conn.execute(select(func.count()).select_from(inbox_item).where(func.lower(inbox_item.c.user_id) == u, inbox_item.c.created_at >= day0,
+                                                                                        inbox_item.c.title.like("Not emailed yet%"))).scalar()
+                if not seen:
+                    notify(conn, [u], kind="work", risk_id=None, actor="system:lego",
+                           title="Not emailed yet: %d change%s for SWCI leads" % (k, "" if k == 1 else "s"),
+                           body="They see them in Lego. Send the email with Notify SWCI leads on Priorities when you are done.")
+                    n += 1
+        return n
+
     def reminders(self, *, dry_run: bool = False) -> dict:
         """Automatic reminders as dates approach and pass. Each (item, threshold, person) is claimed in
         the database before sending, so several API processes or a re-run never send it twice."""
@@ -1437,3 +1931,73 @@ class WorkPriorities:
                 work_reminder.c.priority_id == pid, work_reminder.c.reason == reason, work_reminder.c.recipient == recipient,
                 work_reminder.c.status == "failed", work_reminder.c.attempts < MAX_ATTEMPTS)
                 .values(status="sending", attempts=work_reminder.c.attempts + 1, at=now)).rowcount)
+
+    def escalate(self) -> dict:
+        """Administration > Email > Reminders, Escalate. Work overdue and not reported that long: the stream's leads are told
+        (the SWCI lead already has the overdue reminders). Each (item, person) is claimed first, so a re-run never repeats one."""
+        after, t0, now = self.settings.chase.escalate_after, today(), utcnow()
+        out = {"escalated": 0, "emails": 0, "failed": 0}
+        if not after:
+            return out
+        with self.db.read() as conn:
+            rows = [dict(r) for r in conn.execute(self._select().where(
+                wp.c.state == "open", wp.c.status.in_(CHASEABLE), wp.c.due_date <= t0 - timedelta(days=after))).mappings()]
+            leads_of = {sid: self._escalate_to(conn, sid) for sid in {r["stream_id"] for r in rows if r["stream_id"]}}
+        esc, claims = {}, []
+        for r in rows:
+            r["late_days"] = (t0 - r["due_date"]).days
+            for u in leads_of.get(r["stream_id"], ()):
+                why = "escalate:%s" % r["due_date"].isoformat()
+                if self._claim(r["id"], why, u, now):
+                    esc.setdefault(u, []).append(r)
+                    claims.append((r["id"], why, u))
+        if not claims:
+            return out
+        system = Principal(user_id="system:lego", display_name="Lego", roles=())
+        with self.db.begin() as conn:
+            for r in {r["id"]: r for rs in esc.values() for r in rs}.values():
+                who = sorted(u for u, rs in esc.items() if r in rs)
+                self._log(conn, r["id"], system, "escalated", r["status"], "%d days overdue: told %s" % (r["late_days"], ", ".join(who)))
+            for u, rs in esc.items():
+                notify(conn, [u], kind="work", risk_id=None, actor=system.user_id,
+                       title="Escalated · %d item%s over %d days overdue, not reported" % (len(rs), "" if len(rs) == 1 else "s", after),
+                       body="; ".join("%s · %s (%d days)" % (r["swci"], r["label"], r["late_days"]) for r in rs[:12]) + (" and more" if len(rs) > 12 else ""))
+            for pid, why, u in claims:
+                conn.execute(update(work_reminder).where(work_reminder.c.priority_id == pid, work_reminder.c.reason == why,
+                                                         work_reminder.c.recipient == u).values(status="sent"))
+        out["escalated"] = len({r["id"] for rs in esc.values() for r in rs})
+        self._escalation_mail(esc, out)
+        return out
+
+    def _escalate_to(self, conn, sid: int) -> list[str]:
+        """Who hears about work long overdue in a stream: its stream leads and risk leads, active ones."""
+        return sorted({u.lower() for (u,) in conn.execute(select(team_member.c.user_id).select_from(
+            team_member.join(app_user, func.lower(app_user.c.user_id) == func.lower(team_member.c.user_id))).where(
+            team_member.c.team_id == sid, team_member.c.role.in_(("stream_lead", "risk_lead")), app_user.c.active == True))})  # noqa: E712
+
+    def _escalation_mail(self, esc: dict[str, list[dict]], out: dict) -> None:
+        with self.db.read() as conn:
+            s = mail_settings(conn)
+            if not (s["on"] and s["mail_reminders"]):
+                return
+            emails = {u.lower(): (e or "").strip() for u, e in conn.execute(select(app_user.c.user_id, app_user.c.email).where(
+                func.lower(app_user.c.user_id).in_(list(esc)), app_user.c.active == True))}  # noqa: E712
+            rows = {r["id"]: r for r in self.mail_rows(conn, [r["id"] for rs in esc.values() for r in rs])}
+        for u, rs in esc.items():
+            to, mine = emails.get(u), [rows[r["id"]] for r in rs if r["id"] in rows]
+            if not to or not mine:
+                continue
+            mail = self.work_mail(mine, "escalate", base=s["base"], preview=False,
+                                  message="Not reported by the SWCI lead, more than %d days after the date. You lead this stream, so Lego lets you know."
+                                  % self.settings.chase.escalate_after)
+            ok, detail = True, None
+            try:
+                send_email(s["cfg"], to=[to], subject=mail["subject"], body=mail["text"], html=mail["html"],
+                           inline_images={LOGO_CID: (lego_mark_png(), "image/png")})
+                out["emails"] += 1
+            except Exception as exc:  # noqa: BLE001 - one bad mailbox must not stop the others
+                ok, detail = False, str(exc)[:500]
+                out["failed"] += 1
+                log.warning("escalation email failed: %s", detail)
+            with self.db.begin() as conn:
+                record(conn, "escalation", [to], mail["subject"], "system:lego", refs=[r["id"] for r in mine], ok=ok, detail=detail, body=mail["html"])

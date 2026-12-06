@@ -11,6 +11,7 @@
   import EditCell, { type EditKind } from '$lib/components/EditCell.svelte';
   import FilterMenu from '$lib/components/FilterMenu.svelte';
   import Icon from '$lib/components/Icon.svelte';
+  import { glide } from '$lib/glide';
   import Modal from '$lib/components/Modal.svelte';
   import SearchBox from '$lib/components/SearchBox.svelte';
   import Select from '$lib/components/Select.svelte';
@@ -502,7 +503,7 @@
 
 <svelte:window onmousedown={closeMenus} />
 
-<div class="page">
+<div class="page dense">
   <div class="page-head">
     <div>
       <h1>{mine ? 'My work (Explorer)' : 'Risk Explorer'}</h1>
@@ -582,7 +583,7 @@
       options={Object.entries(GROUPS).map(([k, g]) => ({ value: k, label: 'Group: ' + g.label }))} /></div>
     {#if activeCount || filters.q}<button class="btn ghost sm" onclick={() => goto('/risks', { replaceState: true })}>Clear all</button>{/if}
     <span class="spacer"></span>
-    <div class="seg" role="group" aria-label="Layout">
+    <div class="seg small" use:glide role="group" aria-label="Layout">
       <button type="button" class:on={viewMode === 'grid'} onclick={() => (viewMode = 'grid')} title="Full data grid">Grid</button>
       <button type="button" class:on={viewMode === 'review'} onclick={() => (viewMode = 'review')} title="List on the left, detail on the right">Quick review</button>
     </div>
@@ -848,10 +849,6 @@
   .toolbar :global(.sb) { flex: 1 1 260px; min-width: 200px; }
   .sep { width: 1px; height: 20px; background: var(--border-2); margin: 0 2px; }
   .toggle.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-muted); }
-  .seg { display: inline-flex; border: 1px solid var(--border-2); border-radius: var(--radius-sm); overflow: hidden; flex: none; }
-  .seg button { border: 0; background: none; padding: 4px 10px; font: inherit; font-size: var(--text-sm); color: var(--text-2); cursor: pointer; }
-  .seg button + button { border-left: 1px solid var(--border-2); }
-  .seg button.on { background: var(--row-selected); color: var(--text-1); font-weight: 600; }
   .review-split {
     display: grid; grid-template-columns: minmax(280px, 38%) 1fr; gap: 0; overflow: hidden;
     min-height: 360px; outline: none;
@@ -875,7 +872,7 @@
     background: transparent; color: inherit; font: inherit; cursor: pointer;
   }
   .review-row:hover { background: var(--row-hover); }
-  .review-row.on { background: var(--row-selected); box-shadow: inset 3px 0 0 var(--accent); }
+  .review-row.on { background: var(--sel); color: var(--sel-fg); }
   .review-row.late .due { color: var(--error); }
   .rr-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .rr-title { font-weight: 560; font-size: var(--text-md); line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
