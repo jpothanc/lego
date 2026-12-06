@@ -48,6 +48,8 @@ BUILTINS = {"status": ("Status", ("status", "state", "progress")),
             "owner": ("Owner", ("owner", "assignee", "assignedto", "responsible")),
             "due_date": ("Due date", ("duedate", "due", "targetdate", "deadline")),
             "application": ("SWCI", ("swci", "application", "app", "swciid"))}
+MAX_SHEET_COLUMNS = 400   # a sheet with more columns than the initiative: only its own are taken
+HEADER_SCAN = 25          # rows looked at for the header row (titles and notes above it are skipped)
 MAX_KEYS = 5            # columns that together identify a row
 KEY_HINT = re.compile(r"(host|server|^id$|id$|key|ref|name|number|cve|ticket)")
 
@@ -241,13 +243,17 @@ def _key_value(attrs: dict, key: str | None) -> str | None:
 
 # ── reading pasted cells ─────────────────────────────────────────────────
 
-def _table(rows: list[list[str]], has_header: bool) -> tuple[list[str], list[list[str]]]:
+def _table(rows: list[list[str]], has_header: bool, wide: bool = False) -> tuple[list[str], list[list[str]]]:
+    """wide: the initiative has its columns already, so a sheet may have any number more (they are left out)."""
     rows = [[str(c or "").strip() for c in r] for r in rows]
     rows = [r for r in rows if any(r)]
     if not rows or (has_header and len(rows) < 2):
         raise ValidationFailed("There are no rows to read.", [field_error("text", "Paste a header row and at least one data row")])
     width = max(len(r) for r in rows)
-    if width > MAX_COLUMNS + len(BUILTINS):
+    while width > 1 and not any(len(r) >= width and r[width - 1] for r in rows):
+        width -= 1          # Excel's empty columns on the right
+    rows = [r[:width] for r in rows]
+    if width > (MAX_SHEET_COLUMNS if wide else MAX_COLUMNS + len(BUILTINS)):
         raise ValidationFailed("That has %d columns; the limit is %d." % (width, MAX_COLUMNS), [field_error("text", "too many columns")])
     rows = [r + [""] * (width - len(r)) for r in rows]
     body = rows[1:] if has_header else rows
@@ -286,6 +292,63 @@ def infer_column(label: str, values: list[str]) -> dict:
             if 2 <= len(uniq) <= 12 and len(vals) >= 2 * len(uniq) and len(low) == len(uniq) and max(map(len, uniq)) <= 60:
                 typ, opts = "dropdown", sorted(uniq, key=str.lower)
     return {"label": label[:120], "type": typ, "required": False, "options": opts, "active": True}
+
+
+def _read_sheets(data: bytes) -> list[tuple[str, list[list], bool]]:
+    """Every tab of a workbook: (name, rows, hidden)."""
+    from openpyxl import load_workbook
+    try:
+        wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    except Exception as exc:  # noqa: BLE001
+        raise ValidationFailed("Could not read the Excel file.", [field_error("file", str(exc)[:200])])
+    out = []
+    try:
+        for ws in wb.worksheets:
+            if not hasattr(ws, "iter_rows"):
+                continue        # a chart sheet
+            rows = [[_xcell(c) for c in r] for r in ws.iter_rows(values_only=True)]
+            while rows and not any(rows[-1]):
+                rows.pop()
+            out.append((ws.title, rows, getattr(ws, "sheet_state", "visible") != "visible"))
+    finally:
+        wb.close()
+    return out
+
+
+def _xcell(v) -> str:
+    from app.services.import_service import _cell
+    return _cell(v)
+
+
+def _header_row(rows: list[list], active: list[dict]) -> tuple[int, int, list[str]]:
+    """The row (0-based) that holds the headers, how many of the initiative's columns it has, and their labels.
+    Titles, notes and blank rows above a table are skipped. With nothing to match: the first row with two headers."""
+    want = {}
+    for c in active:
+        want[_norm(c["label"])] = c["label"]
+        want.setdefault(_norm(c["key"]), c["label"])
+    for k, (label, alts) in BUILTINS.items():
+        for a in alts:
+            want.setdefault(a, label)
+    best, first = (-1, 0, []), None
+    for i, r in enumerate(rows[:HEADER_SCAN]):
+        cells = [_norm(c) for c in r if str(c or "").strip()]
+        if len(cells) < 2:
+            continue
+        if first is None:
+            first = i
+        hit = []
+        for n in cells:
+            lab = want.get(n) or next((v for k, v in want.items() if len(k) >= 4 and len(n) >= 4 and (k in n or n in k)), None)
+            if lab and lab not in hit:
+                hit.append(lab)
+        mine = [h for h in hit if h in {c["label"] for c in active}]
+        score = len(mine) * 10 + (len(hit) - len(mine))      # the initiative's own columns count most
+        if score > best[0] or (score == best[0] and best[0] <= 0 and i == first):
+            best = (score, i, mine)
+    if best[0] <= 0:
+        return (first or 0), 0, []
+    return best[1], best[0], best[2]
 
 
 class _Resolver:
@@ -926,12 +989,37 @@ class InitiativeData:
             rows = list(csv.reader(io.StringIO(text, newline="")))
         return self._read(p, iid, rows, has_header)
 
-    def read_file(self, p: Principal, iid: int, filename: str, data: bytes, has_header: bool) -> dict:
+    def read_file(self, p: Principal, iid: int, filename: str, data: bytes, has_header: bool, sheet: str | None = None) -> dict:
+        """An Excel file may have many tabs: each is scored against the initiative's columns, the best one is read
+        (or the one asked for), from its header row on. The answer lists every tab so the user can choose another."""
         if len(data) > MAX_BYTES:
             raise ValidationFailed("The file is larger than 5 MB.", [field_error("file", "too large")])
         name = filename.lower()
         if name.endswith((".xlsx", ".xlsm")):
-            rows = _read_xlsx(data)
+            p.require("risk.update")
+            with self.db.read() as conn:
+                active = [c for c in self._schema_row(conn, iid)["columns"] if c["active"]]
+            tabs = []
+            for title, rows, hidden in _read_sheets(data):
+                at, score, matched = _header_row(rows, active) if has_header else (0, 0, [])
+                body = sum(1 for r in rows[at + (1 if has_header else 0):] if any(str(c or "").strip() for c in r))
+                width = sum(1 for c in (rows[at] if rows else []) if str(c or "").strip())
+                tabs.append({"name": title, "rows": body, "columns": width, "matched": matched, "score": score,
+                             "header_row": at + 1, "hidden": hidden, "_rows": rows})
+            if not any(t["rows"] for t in tabs):
+                raise ValidationFailed("No tab of that workbook has rows to read.", [field_error("file", "empty")])
+            if sheet is not None:
+                pick = next((t for t in tabs if t["name"] == sheet), None)
+                if pick is None:
+                    raise ValidationFailed("That workbook has no tab called “%s”." % sheet, [field_error("sheet", "unknown tab")])
+            else:
+                # Most of the initiative's columns wins; with none to match (or a tie), the tab with the most data.
+                pick = max((t for t in tabs if t["rows"]), key=lambda t: (t["score"], not t["hidden"], t["rows"] * max(t["columns"], 1)))
+            best = max(tabs, key=lambda t: (t["score"], not t["hidden"], t["rows"] * max(t["columns"], 1)))
+            out = self._read(p, iid, pick["_rows"][pick["header_row"] - 1:] if has_header else pick["_rows"], has_header)
+            out.update(sheet=pick["name"], suggested=best["name"], wanted=len(active),
+                       sheets=[{k: v for k, v in t.items() if k != "_rows"} for t in tabs])
+            return out
         elif name.endswith((".csv", ".tsv", ".txt")):
             rows = _read_csv(data, force_tab=name.endswith(".tsv"))
         else:
@@ -940,11 +1028,11 @@ class InitiativeData:
 
     def _read(self, p: Principal, iid: int, rows, has_header: bool) -> dict:
         p.require("risk.update")
-        heads, body = _table(rows, has_header)
         with self.db.read() as conn:
             sch = self._schema_row(conn, iid)
             res = _Resolver(conn, p, iid)
         active = [c for c in sch["columns"] if c["active"]]
+        heads, body = _table(rows, has_header, wide=bool(active))
         mapping = self._suggest(heads, body, active, has_header, res)
         taken: set[str] = set()
         proposed = []

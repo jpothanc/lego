@@ -18,7 +18,9 @@
   let { base, schema, name, onclose, ondone }: { base: string; schema: Schema; name: string; onclose: () => void; ondone: () => void } = $props();
 
   type Kind = 'new' | 'closed' | 'reopened' | 'changed' | 'unchanged' | 'missing' | 'error';
-  interface Read { headers: string[]; rows: string[][]; mapping: string[]; schema: Schema; targets: { key: string; label: string; required: boolean }[] }
+  interface Tab { name: string; rows: number; columns: number; matched: string[]; score: number; header_row: number; hidden: boolean }
+  interface Read { headers: string[]; rows: string[][]; mapping: string[]; schema: Schema; targets: { key: string; label: string; required: boolean }[];
+    sheets?: Tab[]; sheet?: string; suggested?: string; wanted?: number }
   interface Change { field: string; label: string; old: any; new: any }
   interface Entry { row: number | null; kind: Kind; key: string; item_id: number | null; swci: string | null; stage: string | null; source_status: string | null; changes: Change[]; work: 'finish' | 'withdraw' | 'send_back' | null; errors: string[] }
   interface Result {
@@ -68,11 +70,12 @@
   ] : []);
   const fail = (e: unknown) => { err = e instanceof ApiError ? Object.values(e.fieldErrors)[0] ?? e.message : String(e); };
 
-  async function read() {
+  async function read(sheet?: string) {
     busy = true; err = '';
     try {
       if (file) {
         const f = new FormData(); f.append('file', file); f.append('has_header', String(hasHeader));
+        if (sheet) f.append('sheet', sheet);
         d = await api.upload<Read>(base + '/items/upload', f);
       } else d = await api.post<Read>(base + '/items/paste', { text, has_header: hasHeader });
       // A status column in an extract is the source's status, not Lego's.
@@ -146,6 +149,9 @@
   function pick(e: Event) { file = (e.target as HTMLInputElement).files?.[0] ?? null; if (file) read(); }
   function drop(e: DragEvent) { e.preventDefault(); file = e.dataTransfer?.files?.[0] ?? null; if (file) read(); }
   const ignored = $derived(d ? d.headers.filter((h, i) => h.trim() && !mapping[i]) : []);
+  const tabs = $derived(d?.sheets && d.sheets.length > 1 ? d.sheets : []);
+  const tabHint = (t: Tab) => [d?.wanted ? `${t.matched.length} of ${d.wanted} columns` : `${t.columns} columns`, `${t.rows.toLocaleString()} rows`,
+    t.name === d?.suggested ? 'best match' : '', t.hidden ? 'hidden' : ''].filter(Boolean).join(' · ');
 
   // ── the comparison ───────────────────────────────────────────────────
   const fmt = (v: any) => v === null || v === undefined || v === '' ? '—' : Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? (v ? 'Yes' : 'No') : String(v);
@@ -179,6 +185,9 @@
     <div class="row wrap opts"><label class="row small"><input type="checkbox" bind:checked={hasHeader} /> First row is headers</label><span class="spacer"></span>{#if file}<button class="btn ghost sm" onclick={() => (file = null)}>Clear the file</button>{/if}</div>
   {:else if d}
     <div class="cfg">
+      {#if tabs.length}<div class="f"><span class="lb">From tab</span>
+        <div class="sel"><Select size="sm" value={d.sheet ?? null} label="Tab to compare" options={tabs.map((t) => ({ value: t.name, label: t.name, hint: tabHint(t) }))}
+          onchange={(v) => { if (v && v !== d?.sheet) read(v); }} /></div></div>{/if}
       <div class="f"><span class="lb">Identify rows by</span>
         <FilterMenu label="Columns" options={keyOpts} bind:selected={keys} onchange={preview} />
         {#if res?.key_changed}<span class="tag" title="Saved on the initiative when you apply; later resyncs and pastes use it">new for this initiative</span>{/if}</div>
@@ -252,7 +261,7 @@
   {#snippet footer()}
     {#if step === 'compare'}<button class="btn" style="margin-right:auto" disabled={busy} onclick={() => { step = 'load'; err = ''; res = null; show = null; }}>Back</button>{/if}
     <button class="btn" onclick={close}>Cancel</button>
-    {#if step === 'load'}<button class="btn primary" disabled={busy || (!text.trim() && !file)} onclick={read}>{busy ? 'Reading…' : 'Compare'}</button>
+    {#if step === 'load'}<button class="btn primary" disabled={busy || (!text.trim() && !file)} onclick={() => read()}>{busy ? 'Reading…' : 'Compare'}</button>
     {:else}<button class="btn primary" disabled={busy || checking || !res || (!writes && !res.key_changed)} onclick={apply}>{applying ? 'Applying…' : checking ? 'Comparing…' : writes ? `Apply ${writes.toLocaleString()} change${writes === 1 ? '' : 's'}` : 'Apply'}</button>{/if}
   {/snippet}
 </Modal>

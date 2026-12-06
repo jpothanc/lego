@@ -37,6 +37,12 @@ and rows. No code or database change is needed per schema.
   - With no schema yet, columns and types are proposed from the data.
   - A repeated unique ID updates that row (or skips it, your choice).
   - Blank cells never overwrite. Dates are read day first.
+  - **Workbooks with many tabs:** every tab is scored against the initiative's columns and the best one
+    is read, from its header row on (titles and notes above it are skipped; up to 25 rows are scanned).
+    The preview says which tab and why; choose another under **From tab** (`sheet` on the upload).
+  - Only the initiative's columns are taken; the others are listed as left out. **Every column, as it is**
+    adds them to the initiative first (leads only), so all the data comes in. A sheet may have up to 400
+    columns when the initiative already has its own.
 - **Who:** admins, stream leads and risk leads create initiatives and define
   schemas and templates. People with `risk.update` work on rows.
 - **Assignee:** a risk lead can assign the initiative to **Risk team** people

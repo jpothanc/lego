@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import io
 from datetime import date
+from typing import Optional
 
 from fastapi.responses import JSONResponse
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
@@ -1245,11 +1246,12 @@ def paste_items(iid: int, body: s.PasteIn, svc: Services = Depends(services), p:
 
 
 @router.post("/initiatives/{iid}/items/upload", tags=["initiative data"], summary="Read an Excel/CSV file; same result as paste")
-async def upload_items(iid: int, file: UploadFile = File(...), has_header: bool = Form(True),
+async def upload_items(iid: int, file: UploadFile = File(...), has_header: bool = Form(True), sheet: Optional[str] = Form(None),
                        svc: Services = Depends(services), p: Principal = Depends(principal)):
+    """Excel: every tab is scored against the initiative's columns and the best one read (or ``sheet``); ``sheets`` lists them all."""
     from starlette.concurrency import run_in_threadpool
     data = await file.read()
-    return await run_in_threadpool(svc.idata.read_file, p, iid, file.filename or "", data, has_header)
+    return await run_in_threadpool(svc.idata.read_file, p, iid, file.filename or "", data, has_header, sheet or None)
 
 
 @router.post("/initiatives/{iid}/items/preview", tags=["initiative data"], summary="Dry run: what each row would do")

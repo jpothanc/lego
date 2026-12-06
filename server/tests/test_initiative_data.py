@@ -387,3 +387,46 @@ def test_only_the_initiatives_columns_are_taken_from_a_sheet(w):
     r = w["c"].post(w["i"] + "/items/import", json={"rows": d["rows"], "mapping": d["mapping"], "schema_version": d["schema"]["version"]})
     assert r.json()["summary"]["create"] == 1
     assert _items(w)["items"][0]["attributes"] == {"hostname": "srv1", "os": "RHEL7"}
+
+
+def _book(tabs):
+    from openpyxl import Workbook
+    wb = Workbook()
+    wb.remove(wb.active)
+    for name, rows, hidden in tabs:
+        ws = wb.create_sheet(name)
+        for r in rows:
+            ws.append(r)
+        if hidden:
+            ws.sheet_state = "hidden"
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
+
+
+def test_a_workbook_with_many_tabs_picks_the_one_that_fits(w):
+    """Risk workbooks have a cover, a summary and lists; Lego finds the tab with the initiative's columns,
+    skips the title rows above its headers, and takes only its own columns."""
+    _schema(w)
+    wide = ["Extra %d" % i for i in range(90)]          # more columns than an initiative may have: fine, they're left out
+    data = _book([
+        ("Cover", [["Server estate review FY27"], ["Owner: Infrastructure risk"]], False),
+        ("Summary", [["OS", "Count"], ["RHEL7", 2]], False),
+        ("Lists", [["Hostname", "OS", "Cores"], ["x", "RHEL7", 1]], True),
+        ("Servers", [["Exported 2026-12-01"], [], ["Hostname", "OS", "Cores", "SWCI", "Business owner"] + wide,
+                     ["srv1", "RHEL7", 4, "AT-1", "Ann"] + [""] * 90, ["srv2", "RHEL8", 8, "AT-1", "Bob"] + ["v"] * 90], False),
+    ])
+    up = lambda **kw: w["c"].post(w["i"] + "/items/upload", files={"file": ("estate.xlsx", data)}, data=kw)
+    d = up().json()
+    assert d["sheet"] == d["suggested"] == "Servers"
+    tabs = {t["name"]: t for t in d["sheets"]}
+    assert tabs["Servers"]["header_row"] == 3 and tabs["Servers"]["rows"] == 2 and tabs["Servers"]["matched"] == ["Hostname", "OS", "Cores"]
+    assert tabs["Lists"]["hidden"] and tabs["Cover"]["matched"] == []
+    assert d["mapping"][:4] == ["attr.hostname", "attr.os", "attr.cores", "application"] and set(d["mapping"][4:]) == {""}
+    r = w["c"].post(w["i"] + "/items/import", json={"rows": d["rows"], "mapping": d["mapping"], "schema_version": d["schema"]["version"]})
+    assert r.json()["summary"]["create"] == 2
+    assert sorted(i["attributes"]["hostname"] for i in _items(w)["items"]) == ["srv1", "srv2"]
+    # Another tab on request; one that isn't there is an error.
+    s = up(sheet="Summary").json()
+    assert s["sheet"] == "Summary" and s["suggested"] == "Servers" and s["headers"] == ["OS", "Count"]
+    assert up(sheet="Nope").status_code == 422
