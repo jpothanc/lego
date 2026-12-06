@@ -95,6 +95,7 @@
     <button class="btn primary go" type="submit" disabled={busy || (step === 'choose' && !canChoose)}>
       {busy ? (step === 'choose' ? 'Saving…' : 'Signing in…') : step === 'choose' ? 'Set password and sign in' : 'Sign in'}</button>
     <p class="foot">Forgot your password? Ask a Lego admin to reset it, then sign in and choose a new one.</p>
+    <p class="credit">Lego v{__APP_VERSION__} · Developed by Jessish Pothancheri</p>
   </form>
 </div>
 
@@ -115,4 +116,5 @@
   .err { display: flex; gap: 7px; align-items: flex-start; padding: 8px 11px; border-radius: 10px; background: color-mix(in srgb, var(--error) 9%, transparent); color: var(--error); font-size: var(--text-sm); line-height: 1.4; }
   .go { height: 34px; justify-content: center; font-weight: 640; }
   .foot { margin: 2px 0 0; text-align: center; font-size: 11.5px; color: var(--text-4); line-height: 1.4; }
+  .credit { margin: 0; padding-top: 12px; border-top: 1px solid var(--border-1); text-align: center; font-size: 11px; color: var(--text-4); }
 </style>
