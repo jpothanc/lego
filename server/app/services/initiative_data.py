@@ -1004,8 +1004,9 @@ class InitiativeData:
                 at, score, matched = _header_row(rows, active) if has_header else (0, 0, [])
                 body = sum(1 for r in rows[at + (1 if has_header else 0):] if any(str(c or "").strip() for c in r))
                 width = sum(1 for c in (rows[at] if rows else []) if str(c or "").strip())
+                heads = [str(c or "").strip() for c in (rows[at] if rows else [])] if has_header else []
                 tabs.append({"name": title, "rows": body, "columns": width, "matched": matched, "score": score,
-                             "header_row": at + 1, "hidden": hidden, "_rows": rows})
+                             "header_row": at + 1, "hidden": hidden, "headers": [h for h in heads if h][:40], "_rows": rows})
             if not any(t["rows"] for t in tabs):
                 raise ValidationFailed("No tab of that workbook has rows to read.", [field_error("file", "empty")])
             if sheet is not None:

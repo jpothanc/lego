@@ -14,12 +14,12 @@
     { base: string; schema: Schema; canDefine: boolean; onclose: () => void; ondone: () => void } = $props();
 
   type Proposed = SchemaColumn & { source: number };
-  interface Tab { name: string; rows: number; columns: number; matched: string[]; score: number; header_row: number; hidden: boolean }
+  interface Tab { name: string; rows: number; columns: number; matched: string[]; score: number; header_row: number; hidden: boolean; headers?: string[] }
   interface Read { headers: string[]; rows: string[][]; mapping: string[]; proposed: Proposed[]; proposed_key: string | null; schema: Schema; targets: { key: string; label: string; required: boolean }[];
     sheets?: Tab[]; sheet?: string; suggested?: string; wanted?: number }
   interface Result { summary: Record<string, number>; results: { row: number; action: string; errors: string[] }[]; missing_required: string[] }
 
-  let step = $state<'paste' | 'columns' | 'preview'>('paste');
+  let step = $state<'paste' | 'tab' | 'columns' | 'preview'>('paste');
   let text = $state('');
   let file = $state<File | null>(null);
   let hasHeader = $state(true);
@@ -41,6 +41,9 @@
 
   const fail = (e: unknown) => { err = e instanceof ApiError ? Object.values(e.fieldErrors)[0] ?? e.message : String(e); };
 
+  // A workbook with more than one table: ask which tab, with Lego's best match chosen. sheet: a tab already decided.
+  let asked = $state(false);
+  let choice = $state<string | null>(null);
   async function read(sheet?: string) {
     busy = true; err = '';
     try {
@@ -50,13 +53,29 @@
         d = await api.upload<Read>(base + '/items/upload', f);
       } else d = await api.post<Read>(base + '/items/paste', { text, has_header: hasHeader });
       mapping = [...d.mapping];
-      if (fresh) {
-        cols = drafts(d.proposed, d.proposed_key);
-        sources = Object.fromEntries(cols.map((c, i) => [c.uid, d!.proposed[i].source]));
-        step = 'columns';
-      } else { step = 'preview'; await preview(); }
+      asked = asked && !!sheet;
+      if (!sheet && tables.length > 1) { asked = true; choice = d.suggested ?? d.sheet ?? null; step = 'tab'; return; }
+      await advance();
     } catch (e) { fail(e); } finally { busy = false; }
   }
+  async function advance() {
+    if (!d) return;
+    if (fresh) {
+      cols = drafts(d.proposed, d.proposed_key);
+      sources = Object.fromEntries(cols.map((c, i) => [c.uid, d!.proposed[i].source]));
+      step = 'columns';
+    } else { step = 'preview'; await preview(); }
+  }
+  async function useTab() {
+    if (!d || !choice) return;
+    allCols = false;
+    if (choice === d.sheet) { busy = true; try { await advance(); } finally { busy = false; } }
+    else await read(choice);
+  }
+  const tables = $derived((d?.sheets ?? []).filter((t) => t.rows > 0 && t.columns >= 2));
+  const notTables = $derived((d?.sheets ?? []).filter((t) => !(t.rows > 0 && t.columns >= 2)).map((t) => t.name));
+  const nz = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const isMatch = (t: Tab, h: string) => t.matched.some((m) => { const a = nz(m), b = nz(h); return a === b || (a.length >= 4 && b.length >= 4 && (a.includes(b) || b.includes(a))); });
 
   async function saveColumns() {
     if (!d) return;
@@ -138,8 +157,10 @@
   {/if}
 {/snippet}
 
-<Modal title={step === 'paste' ? 'Add rows in bulk' : step === 'columns' ? 'Check the columns' : 'Preview'} onclose={close} width={step === 'paste' ? 820 : 1000}>
-  <ol class="wz">{#each fresh || step === 'columns' ? [['paste', 'Paste or upload'], ['columns', 'Check the columns'], ['preview', 'Preview and import']] : [['paste', 'Paste or upload'], ['preview', 'Preview and import']] as [k, label], i}{@const now = k === step || (k === 'preview' && step !== 'paste' && step !== 'columns')}<li class:now class:past={!now && ((k === 'paste' && step !== 'paste') || (k === 'columns' && step !== 'paste' && step !== 'columns'))}><i>{i + 1}</i>{label}</li>{/each}</ol>
+<Modal title={step === 'paste' ? 'Add rows in bulk' : step === 'tab' ? 'Which tab?' : step === 'columns' ? 'Check the columns' : 'Preview'} onclose={close} width={step === 'paste' ? 820 : 1000}>
+  {@const flow = [['paste', 'Paste or upload'], ...(asked ? [['tab', 'Choose the tab']] : []), ...(fresh || step === 'columns' ? [['columns', 'Check the columns']] : []), ['preview', 'Preview and import']]}
+  {@const at = flow.findIndex(([k]) => k === step)}
+  <ol class="wz">{#each flow as [k, label], i}<li class:now={i === at} class:past={i < at}><i>{i + 1}</i>{label}</li>{/each}</ol>
   {#if step === 'paste'}
     <p class="muted small">Drop an Excel file, or copy a block from Excel, headers included, and paste it here. It needs a <b>SWCI</b> column; columns this initiative doesn't have are left out. Up to 5,000 rows.
       {#if fresh}{canDefine ? 'The columns and their types will be proposed from your data.' : 'This initiative has no columns yet — ask an admin or a lead to set them up.'}{/if}</p>
@@ -149,6 +170,20 @@
       <label class="dz" class:got={!!file} class:over ondragover={(e) => { e.preventDefault(); over = true; }} ondragleave={() => (over = false)} ondrop={(e) => { over = false; drop(e); }}><input type="file" accept=".xlsx,.xlsm,.csv,.tsv,.txt" onchange={pick} /><i><Icon name={file ? 'check' : 'upload'} size={22} /></i><b>{file ? file.name : 'Drop a file here'}</b><small>{file ? 'Click to choose another' : 'or click to choose Excel or CSV'}</small></label>
     </div>
     <div class="row wrap opts"><label class="row small"><input type="checkbox" bind:checked={hasHeader} /> First row is headers</label><span class="spacer"></span>{#if file}<button class="btn ghost sm" onclick={() => (file = null)}>Clear the file</button>{/if}</div>
+  {:else if step === 'tab' && d}
+    <p class="muted small"><b>{file?.name}</b> has {tables.length} tabs with a table. Which one holds the rows for this initiative?
+      {#if d.suggested && d.wanted}Lego suggests <b>{d.suggested}</b>: it has the most of this initiative's {d.wanted} columns.{:else if d.suggested}Lego suggests <b>{d.suggested}</b>, the tab with the most data.{/if}</p>
+    <div class="picks" role="radiogroup" aria-label="Tab to import">
+      {#each tables as t (t.name)}
+        <label class="pick" class:on={choice === t.name}>
+          <input type="radio" name="tab" value={t.name} bind:group={choice} />
+          <span class="pn"><b>{t.name}</b>{#if t.name === d.suggested}<span class="best">Best match</span>{/if}{#if t.hidden}<span class="hid">hidden</span>{/if}</span>
+          <span class="pm">{d.wanted ? `${t.matched.length} of ${d.wanted} columns match` : `${t.columns} columns`} · {t.rows.toLocaleString()} row{t.rows === 1 ? '' : 's'} · headers on row {t.header_row}</span>
+          <span class="ph">{#each (t.headers ?? []).slice(0, 14) as h}<i class:m={isMatch(t, h)}>{h}</i>{/each}{#if (t.headers ?? []).length > 14}<i class="more">+{(t.headers ?? []).length - 14} more</i>{/if}</span>
+        </label>
+      {/each}
+    </div>
+    {#if notTables.length}<p class="muted small">Not tables, so not offered: {notTables.join(', ')}.</p>{/if}
   {:else if step === 'columns' && d}
     <p class="muted small">Found {d.rows.length.toLocaleString()} row{d.rows.length === 1 ? '' : 's'}. Adjust anything that looks wrong; you can change columns later too.
       {#if mapping.some((m) => m)}Built in, so not listed: {mapping.flatMap((m, i) => (m ? [d!.headers[i]] : [])).join(', ')}.{/if}</p>
@@ -209,9 +244,10 @@
   {/if}
   {#if err}<div class="field-error">{err}</div>{/if}
   {#snippet footer()}
-    {#if step !== 'paste'}<button class="btn" style="margin-right:auto" disabled={busy || (fresh && step === 'preview')} onclick={() => { step = 'paste'; err = ''; res = null; }}>Back</button>{/if}
+    {#if step !== 'paste'}<button class="btn" style="margin-right:auto" disabled={busy || (fresh && step === 'preview')} onclick={() => { step = asked && step !== 'tab' ? 'tab' : 'paste'; if (step === 'paste') asked = false; err = ''; res = null; }}>Back</button>{/if}
     <button class="btn" onclick={close}>Cancel</button>
     {#if step === 'paste'}<button class="btn primary" disabled={busy || (!text.trim() && !file) || (fresh && !canDefine)} onclick={() => read()}>{busy ? 'Reading…' : 'Next'}</button>
+    {:else if step === 'tab'}<button class="btn primary" disabled={busy || !choice} onclick={useTab}>{busy ? 'Reading…' : 'Use this tab'}</button>
     {:else if step === 'columns'}<button class="btn primary" disabled={busy || !cols.some((c) => c.label.trim())} onclick={saveColumns}>{busy ? 'Saving…' : 'Create columns'}</button>
     {:else}<button class="btn primary" disabled={busy || !res || !good} onclick={run}>{importing ? 'Importing…' : busy ? 'Reading…' : `Import ${good.toLocaleString()} row${good === 1 ? '' : 's'}`}</button>{/if}
   {/snippet}
@@ -226,6 +262,19 @@
   .tabpick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-bottom: 10px; }
   .tabpick .lb { color: var(--text-3); font-size: var(--text-sm); }
   .tsel { width: 320px; }
+  .picks { display: grid; gap: 8px; margin: 4px 0 10px; }
+  .pick { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 11px; row-gap: 3px; align-items: center; padding: 11px 14px; border-radius: 14px; box-shadow: inset 0 0 0 1px var(--border-1); cursor: pointer; }
+  .pick:hover { background: var(--wash-2); }
+  .pick.on { background: var(--sel); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--sel-fg) 55%, transparent); }
+  .pick input { grid-row: span 3; margin: 0; accent-color: var(--sel-fg); }
+  .pn { display: flex; align-items: center; gap: 8px; } .pn b { font-weight: 650; }
+  .best { padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, #1f9d6b 14%, transparent); color: #157a52; font-size: 11px; font-weight: 650; }
+  .hid { padding: 1px 7px; border-radius: 999px; background: var(--wash); color: var(--text-3); font-size: 11px; }
+  .pm { color: var(--text-3); font-size: var(--text-sm); }
+  .ph { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+  .ph i { font-style: normal; padding: 1px 7px; border-radius: 6px; background: var(--wash-2); color: var(--text-3); font-size: 11.5px; }
+  .ph i.m { background: var(--sel); color: var(--sel-fg); font-weight: 600; }
+  .ph i.more { background: none; }
   .link { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; cursor: pointer; }
   .take .seg { display: inline-flex; padding: 3px; } .take .seg button { height: 26px; padding: 0 11px; font-size: var(--text-sm); }
   .bar { gap: 6px; margin-bottom: 8px; }

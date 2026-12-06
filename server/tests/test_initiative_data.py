@@ -422,6 +422,7 @@ def test_a_workbook_with_many_tabs_picks_the_one_that_fits(w):
     tabs = {t["name"]: t for t in d["sheets"]}
     assert tabs["Servers"]["header_row"] == 3 and tabs["Servers"]["rows"] == 2 and tabs["Servers"]["matched"] == ["Hostname", "OS", "Cores"]
     assert tabs["Lists"]["hidden"] and tabs["Cover"]["matched"] == []
+    assert tabs["Servers"]["headers"][:5] == ["Hostname", "OS", "Cores", "SWCI", "Business owner"]
     assert d["mapping"][:4] == ["attr.hostname", "attr.os", "attr.cores", "application"] and set(d["mapping"][4:]) == {""}
     r = w["c"].post(w["i"] + "/items/import", json={"rows": d["rows"], "mapping": d["mapping"], "schema_version": d["schema"]["version"]})
     assert r.json()["summary"]["create"] == 2

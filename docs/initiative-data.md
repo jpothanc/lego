@@ -39,7 +39,9 @@ and rows. No code or database change is needed per schema.
   - Blank cells never overwrite. Dates are read day first.
   - **Workbooks with many tabs:** every tab is scored against the initiative's columns and the best one
     is read, from its header row on (titles and notes above it are skipped; up to 25 rows are scanned).
-    The preview says which tab and why; choose another under **From tab** (`sheet` on the upload).
+    When more than one tab holds a table, Lego asks first (**Which tab?**): each tab with how many of the
+    initiative's columns it has, its rows, header row and headers, the best match chosen. Afterwards the
+    preview says which tab and why; choose another under **From tab** (`sheet` on the upload).
   - Only the initiative's columns are taken; the others are listed as left out. **Every column, as it is**
     adds them to the initiative first (leads only), so all the data comes in. A sheet may have up to 400
     columns when the initiative already has its own.
