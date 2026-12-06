@@ -88,6 +88,27 @@ def cmd_schema_sql(args) -> int:
     return 0
 
 
+def cmd_dump_sql(args) -> int:
+    """Every table and every row as one SQL Server script, to start a new database from this one."""
+    from app.core.settings import get_settings
+    from app.db import build, dump
+    from app.db.engine import Database
+    db = Database(get_settings().database)
+    if db.is_sqlite:
+        print("dump-sql reads a SQL Server database; this one is sqlite.")
+        return 1
+    if build.version(db) != build.head():
+        print("This database is not at version %s. Run manage.py migrate first." % build.head())
+        return 1
+    out = Path(args.out) if args.out else HERE.parent / "schema" / "lego_full.sql"
+    body, counts = dump.script(db, args.schema or db.schema or "lego", args.database or None)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(body, encoding="utf-8", newline="\n")
+    print("Wrote %s: %d rows in %d tables (version %s)." % (out, sum(counts.values()), sum(1 for n in counts.values() if n), build.head()))
+    print("It holds people's names, emails and password hashes; don't commit or share it.")
+    return 0
+
+
 def cmd_schema_doc(_args) -> int:
     from app.db import describe
     for f in describe.write():
@@ -286,6 +307,11 @@ def main(argv=None) -> int:
     ss.add_argument("--schema", default="lego")
     ss.add_argument("--out", default=None, help="Output .sql path (default: schema/lego_schema.sql)")
     ss.set_defaults(fn=cmd_schema_sql)
+    dq = sub.add_parser("dump-sql", help="Every table and every row as one SQL Server script, to start a new database from this one")
+    dq.add_argument("--database", default="CdsApps", help="database the script creates if missing and uses ('' = the one sqlcmd -d connects to)")
+    dq.add_argument("--schema", default=None, help="schema in the new database (default: the same as this one)")
+    dq.add_argument("--out", default=None, help="Output .sql path (default: schema/lego_full.sql)")
+    dq.set_defaults(fn=cmd_dump_sql)
     sub.add_parser("schema-doc", help="Write the schema and configuration reference, docs/schema.md and .html").set_defaults(fn=cmd_schema_doc)
     da = sub.add_parser("data", help="Carry the configuration and sample data between environments (folder data/)")
     da.add_argument("what", choices=["export", "load"])

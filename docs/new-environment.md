@@ -74,3 +74,25 @@ move, past scores are worked out again.
 `--yes` to replace files). It leaves out the audit log, emails, saved views, passwords,
 webhooks, the directory connection, the email link and `dev.admin`.
 **Don't export from a database with real people into a folder that is shared or committed.**
+
+## A copy of an existing Lego, in one file
+
+To start a new database as a copy of this one (configuration and all the data):
+
+```powershell
+.\.venv\Scripts\python manage.py dump-sql      # writes schema/lego_full.sql
+```
+
+```powershell
+sqlcmd -S <server> -E -b -i schema\lego_full.sql
+```
+
+The script creates database `CdsApps` if it isn't there (`--database <name>`; `--database ""`
+runs in whatever `sqlcmd -d` connects to), then schema `lego` (`--schema <name>`), every table at
+the current version, and every row, in one transaction. It stops without changing anything if Lego
+is already in that schema. The file is plain ASCII, so it reads the same in sqlcmd, SSMS or any code page.
+
+Not copied: sign-in sessions (everybody signs in again) and the per-machine settings
+(`auth.*`, such as password sign-in, `directory.*`, `cors_origins`). Email, Teams and report schedules
+arrive **off**: turn them on in Administration > Email on the environment that should send.
+The file holds people's names, emails and password hashes, so git ignores it; keep it as private as the database.
