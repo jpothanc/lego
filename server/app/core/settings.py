@@ -15,6 +15,8 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, Field
 
+from app.core import secrets
+
 SERVER_DIR = Path(__file__).resolve().parents[2]
 CONFIG_DIR = Path(os.environ.get("LEGO_CONFIG_DIR", SERVER_DIR / "config"))
 
@@ -135,8 +137,14 @@ def load_settings(config_dir: Path | None = None) -> Settings:
     raw = {"database": _read_yaml(cdir / "app.yaml").get("database") or {}}
 
     db = raw.setdefault("database", {})
+    # A plain ODBC connection string, as in Seek, instead of a SQLAlchemy url; ${key} from passwords.properties.
+    plain, props = db.pop("connection_string", None), secrets.properties_path(cdir, db.pop("password_properties_file", None))
     if os.environ.get("LEGO_DB_URL"):
         db["url"] = os.environ["LEGO_DB_URL"]
+    elif plain:
+        db["url"] = secrets.odbc_url(secrets.fill(plain, props) if secrets.has_placeholders(plain) else plain)
+    if secrets.has_placeholders(db.get("url")):
+        db["url"] = secrets.fill(db["url"], props, encode=True)
     if os.environ.get("LEGO_DB_SCHEMA"):
         db["schema"] = os.environ["LEGO_DB_SCHEMA"]
     auth = raw.setdefault("auth", {})

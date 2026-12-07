@@ -6,6 +6,11 @@
 database:
   # SQLAlchemy URL. Windows auth against local SQL Server by default.
   url: "mssql+pyodbc:///?odbc_connect=DRIVER%3D%7BODBC+Driver+17+for+SQL+Server%7D%3BSERVER%3Dlocalhost%3BDATABASE%3DCdsApps%3BTrusted_Connection%3Dyes%3BTrustServerCertificate%3Dyes"
+  # With a SQL login, as Seek does: a plain ODBC string instead of url (it wins over url), with the
+  # password as ${key} from passwords.properties, never in this file. ${key} works in url too.
+  # connection_string: "DRIVER={ODBC Driver 17 for SQL Server};SERVER=${lego_db_server};DATABASE=CdsApps;UID=${lego_db_uid};PWD=${web};TrustServerCertificate=yes"
+  # The file: LEGO_PROPERTIES_FILE, else this (absolute, or relative to this folder), else config/passwords.properties.
+  # password_properties_file: "/ubs/blue/cds/cds.password.properties"
   schema: lego          # ignored on sqlite
   pool_size: 5
   echo: false

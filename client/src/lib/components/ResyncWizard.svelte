@@ -14,10 +14,12 @@
   import Icon from './Icon.svelte';
   import Modal from './Modal.svelte';
   import Select from './Select.svelte';
+  import ResyncSettings from './ResyncSettings.svelte';
 
   let { base, schema, name, onclose, ondone }: { base: string; schema: Schema; name: string; onclose: () => void; ondone: () => void } = $props();
 
-  type Kind = 'new' | 'closed' | 'reopened' | 'changed' | 'unchanged' | 'missing' | 'error';
+  type Kind = 'new' | 'closed' | 'reopened' | 'changed' | 'unchanged' | 'recent' | 'missing' | 'error';
+  type Outcome = 'open' | 'closed' | 'ignore';
   interface Tab { name: string; rows: number; columns: number; matched: string[]; score: number; header_row: number; hidden: boolean }
   interface Read { headers: string[]; rows: string[][]; mapping: string[]; schema: Schema; targets: { key: string; label: string; required: boolean }[];
     proposed?: { label: string; type: string; options: string[]; source: number }[];
@@ -26,7 +28,8 @@
   interface Entry { row: number | null; kind: Kind; key: string; item_id: number | null; swci: string | null; stage: string | null; source_status: string | null; changes: Change[]; work: 'finish' | 'withdraw' | 'send_back' | null; errors: string[] }
   interface Result {
     summary: Record<Kind | 'total', number>; effects: { finish: number; withdraw: number; send_back: number }; results: Entry[];
-    status_values: { value: string; count: number; closed: boolean }[]; has_status: boolean; key_columns: string[]; key_label: string; key_changed: boolean; key_picked?: boolean; new_choices?: Record<string, string[]>;
+    status_values: { value: string; count: number; closed: boolean; outcome: Outcome; known: boolean }[];
+    guard?: { moving: number; missing: number; of: number; message: string } | null; settings?: { words?: Record<string, string>; missing?: 'keep' | 'close' }; has_status: boolean; key_columns: string[]; key_label: string; key_changed: boolean; key_picked?: boolean; new_choices?: Record<string, string[]>;
     last: { at: string; by: string; counts: Record<string, number> } | null; mapping: string[];
   }
 
@@ -36,10 +39,13 @@
     reopened: { label: 'Reopened by source', one: 'Reopened', tip: 'The source still shows it open although Lego has it done or reported: it goes back to work', tone: 'warn' },
     changed: { label: 'Changed', one: 'Changed', tip: 'Other values differ: updated', tone: 'accent' },
     unchanged: { label: 'Unchanged', one: 'Unchanged', tip: 'Already the same as the source', tone: '' },
+    recent: { label: 'Newer in Lego', one: 'Newer in Lego', tip: 'Lego moved on after the extract was taken (a SWCI report, or done by hand): the source can’t know yet, so it is left as it is', tone: '' },
     missing: { label: 'Not in extract', one: 'Not in extract', tip: 'In Lego but not in the extract', tone: 'warn' },
     error: { label: 'Errors', one: 'Error', tip: "Can't be used; the other rows still can", tone: 'danger' },
   };
-  const ORDER: Kind[] = ['new', 'closed', 'reopened', 'changed', 'missing', 'unchanged', 'error'];
+  const ORDER: Kind[] = ['new', 'closed', 'reopened', 'changed', 'recent', 'missing', 'unchanged', 'error'];
+  const OUTCOME: Record<Outcome, { label: string; icon: string; next: Outcome }> = {
+    open: { label: 'still open', icon: 'clock', next: 'closed' }, closed: { label: 'closed', icon: 'check', next: 'ignore' }, ignore: { label: 'leave as is', icon: 'x', next: 'open' } };
   const WORK: Record<string, string> = { finish: 'External check done', withdraw: 'Taken back from SWCI leads', send_back: 'Sent back to SWCI lead' };
   const TARGET_SOURCE = 'source_status';
 
@@ -50,8 +56,11 @@
   let d = $state<Read | null>(null);
   let mapping = $state<string[]>([]);
   let keys = $state<string[]>(keyList(schema.key_column));
-  let closedValues = $state<string[] | null>(null);       // null: let Lego recognise them
-  let missing = $state<'keep' | 'close'>('keep');
+  let words = $state<Record<string, Outcome> | null>(null);   // null: what Lego remembers or guesses
+  let missing = $state<'keep' | 'close'>(((schema as any).resync?.missing ?? 'keep') as 'keep' | 'close');
+  let extractDate = $state('');                                // when the extract was taken: newer work in Lego is left alone
+  let settingsOpen = $state(false);
+  const isoDay = (t: number) => { const x = new Date(t); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
   let stream = $state<string | null>(null);
   let res = $state<Result | null>(null);
   let show = $state<Kind | null>(null);
@@ -86,8 +95,9 @@
         const i = d.headers.findIndex((h, j) => !mapping[j] && /^(status|state|source ?status|ext(ernal)? ?status|progress)$/i.test(h.trim()));
         if (i >= 0) mapping[i] = TARGET_SOURCE;
       }
-      closedValues = null;
+      words = null;
       auto = true;
+      extractDate = isoDay(file?.lastModified ?? Date.now());     // the file's own date: usually when it was exported
       step = 'compare';
       await preview();
     } catch (e) { fail(e); } finally { busy = false; }
@@ -95,7 +105,7 @@
 
   // Headers only until you choose the columns yourself: then "No status column" stays no status column.
   let auto = true;
-  const body = () => ({ rows: d!.rows, headers: auto ? d!.headers : [], mapping, key_columns: keys, closed_values: closedValues, missing,
+  const body = () => ({ rows: d!.rows, headers: d!.headers, auto, mapping, key_columns: keys, status_words: words, missing, extract_date: extractDate || null,
     stream_id: stream ? Number(stream) : null, schema_version: d!.schema.version });
   let seq = 0;
   async function preview() {
@@ -108,17 +118,14 @@
       res = r;
       if (auto) mapping = [...r.mapping];          // what Lego took the columns to be, e.g. a Status column of unknown words
       if (!keys.length && r.key_columns.length) keys = [...r.key_columns];     // Lego found the column that identifies rows
-      if (closedValues === null) closedValues = r.status_values.filter((v) => v.closed).map((v) => v.value);
+      if (words === null) words = Object.fromEntries(r.status_values.map((v) => [v.value, v.outcome]));
       if (show && !r.summary[show]) show = null;
     } catch (e) { if (n === seq) { res = null; fail(e); } } finally { if (n === seq) checking = false; }
   }
-  function flip(v: string) {
-    const low = v.toLowerCase();
-    const cur = closedValues ?? [];
-    closedValues = cur.some((x) => x.toLowerCase() === low) ? cur.filter((x) => x.toLowerCase() !== low) : [...cur, v];
-    preview();
-  }
-  const isClosed = (v: string) => (closedValues ?? []).some((x) => x.toLowerCase() === v.toLowerCase());
+  // Click a word to move it on: still open → closed → leave as is → still open.
+  const meaning = (v: { value: string; outcome: Outcome }) => (words?.[v.value] ?? v.outcome) as Outcome;
+  function flip(v: { value: string; outcome: Outcome }) { words = { ...(words ?? {}), [v.value]: OUTCOME[meaning(v)].next }; preview(); }
+  const learned = $derived(!!res?.settings?.words && Object.keys(res.settings.words).length > 0);
 
   const writes = $derived(res ? res.summary.new + res.summary.closed + res.summary.reopened + res.summary.changed + (missing === 'close' ? res.results.filter((e) => e.kind === 'missing' && (e.changes.length || e.work)).length : 0) : 0);
   async function apply() {
@@ -134,14 +141,16 @@
       e.finish && `${e.finish} item${e.finish === 1 ? '' : 's'} waiting for the external check closed`,
       res.key_changed && `${name} will identify rows by ${res.key_label} from now on`,
     ].filter(Boolean);
-    if (work || res.key_changed) {
-      const ok = await askConfirm({ title: 'Apply the resync?', message: lines.join('. ') + '.',
-        detail: work ? 'The SWCI leads concerned are told in Lego. Everything is kept in the history.' : undefined, confirmLabel: 'Apply' });
+    const big = !!res.guard;
+    if (work || res.key_changed || big) {
+      const ok = await askConfirm({ title: big ? 'This is a big change' : 'Apply the resync?', message: (big ? res.guard!.message + ' ' : '') + lines.join('. ') + '.',
+        detail: work ? 'The SWCI leads concerned are told in Lego. Everything is kept in the history.' : undefined, confirmLabel: 'Apply',
+        ...(big ? { tone: 'danger' as const, requireText: name } : {}) });
       if (!ok) return;
     }
     busy = applying = true; err = '';
     try {
-      const r = await api.post<Result>(base + '/resync/apply', body());
+      const r = await api.post<Result>(base + '/resync/apply', { ...body(), confirm_big: big });
       const s = r.summary;
       toast(`Resynced: ${[s.new && `${s.new} new`, s.closed && `${s.closed} closed`, s.reopened && `${s.reopened} reopened`, s.changed && `${s.changed} updated`].filter(Boolean).join(' · ') || 'nothing to change'}${s.error ? ` · ${s.error} row${s.error === 1 ? '' : 's'} with errors left out` : ''}`, s.error ? 'error' : 'ok', 7000);
       ondone();
@@ -220,13 +229,18 @@
       <div class="f"><span class="lb">Status in the source</span>
         <div class="sel"><Select size="sm" value={statusCol >= 0 ? String(statusCol) : null} clearable placeholder="No status column" label="Status in the source"
           options={d.headers.map((h, i) => ({ value: String(i), label: h }))}
-          onchange={(v) => { auto = false; mapping = mapping.map((m) => (m === TARGET_SOURCE ? '' : m)); if (v !== null) mapping[Number(v)] = TARGET_SOURCE; closedValues = null; preview(); }} /></div></div>
+          onchange={(v) => { auto = false; mapping = mapping.map((m) => (m === TARGET_SOURCE ? '' : m)); if (v !== null) mapping[Number(v)] = TARGET_SOURCE; words = null; preview(); }} /></div></div>
+      <div class="f"><span class="lb" title="Lego leaves alone what moved on in Lego after this day (a SWCI report, a row done by hand): the source can't know it yet">Extract taken on</span>
+        <input class="dt" type="date" bind:value={extractDate} onchange={preview} aria-label="Extract taken on" /></div>
       <div class="f"><span class="lb">Rows not in the extract</span>
         <div class="sel"><Select size="sm" bind:value={missing as any} label="Rows not in the extract" onchange={preview}
           options={[{ value: 'keep', label: 'Keep them as they are' }, { value: 'close', label: 'Close them, like the source did' }]} /></div></div>
       {#if streams.length > 1}<div class="f"><span class="lb">Stream for new rows</span>
         <div class="sel"><Select size="sm" bind:value={stream} clearable placeholder="The SWCI's stream" label="Stream" options={streams} onchange={preview} /></div></div>{/if}
+      <span class="spacer"></span>
+      <button type="button" class="btn ghost sm" onclick={() => (settingsOpen = true)} title="What Lego remembers about this source: status words, column owners, renamed headers, blank cells"><Icon name="settings" size={13} />Settings</button>
     </div>
+    {#if res?.guard}<div class="note small big"><Icon name="alert" size={13} /><span><b>Big change.</b> {res.guard.message} You'll be asked to confirm.</span></div>{/if}
 
     {#if newCols.length}
       <p class="note small"><Icon name="plus" size={13} /><span>New in this extract: <b>{newCols.map((c) => c.label).join(', ')}</b>.
@@ -235,9 +249,10 @@
     {/if}
     {#if res?.new_choices && Object.keys(res.new_choices).length}<div class="note small"><Icon name="plus" size={13} /><span>New choices, added to the column when you apply: {Object.entries(res.new_choices).map(([c, v]) => `${c}: ${v.slice(0, 8).join(', ')}${v.length > 8 ? ` +${v.length - 8} more` : ''}`).join(' · ')}</span></div>{/if}
     {#if res?.has_status && res.status_values.length}
-      <div class="vals"><span class="lb" title="Click a value to move it between open and closed">Source values</span>
-        {#each res.status_values as v}<button type="button" class="val" class:closed={isClosed(v.value)} onclick={() => flip(v.value)} title={isClosed(v.value) ? 'Means closed. Click if it means still open' : 'Means still open. Click if it means closed'}>
-          <Icon name={isClosed(v.value) ? 'check' : 'clock'} size={12} />{v.value}<small>{v.count.toLocaleString()}</small></button>{/each}
+      <div class="vals"><span class="lb" title="Click a value to change what it means: still open → closed → leave as is">Source values</span>
+        {#each res.status_values as v}{@const m = meaning(v)}<button type="button" class="val o-{m}" onclick={() => flip(v)} title="Means {OUTCOME[m].label}. Click for {OUTCOME[OUTCOME[m].next].label}.{v.known ? ' Remembered from earlier resyncs.' : learned ? ' New: not seen in earlier extracts.' : ''}">
+          <Icon name={OUTCOME[m].icon} size={12} />{v.value}<small>{v.count.toLocaleString()}</small>{#if learned && !v.known}<span class="nw">new</span>{/if}</button>{/each}
+        <span class="muted small">{learned ? 'Remembered from earlier resyncs; new words are marked.' : 'Lego remembers your choices when you apply.'}</span>
       </div>
     {:else if res && !res.has_status}
       <p class="note small"><Icon name="info" size={13} />Without a status column only new rows and changed values come through. Choose <b>Status in the source</b> to close and reopen rows too.</p>
@@ -250,7 +265,7 @@
           <div class="m"><span class="mh" title={h}>{h}</span>
             <Select size="sm" value={mapping[i] || null} clearable placeholder="Ignore" label="Where {h} goes"
               options={targets.filter((x) => x.key === mapping[i] || !mapping.includes(x.key)).map((x) => ({ value: x.key, label: x.label }))}
-              onchange={(v) => { auto = false; mapping[i] = v ?? ''; if (v === TARGET_SOURCE || mapping[i] === '') closedValues = null; preview(); }} /></div>
+              onchange={(v) => { auto = false; mapping[i] = v ?? ''; if (v === TARGET_SOURCE || mapping[i] === '') words = null; preview(); }} /></div>
         {/each}
       </div>
     </details>
@@ -298,6 +313,8 @@
   {/snippet}
 </Modal>
 
+{#if settingsOpen}<ResyncSettings {base} {name} onclose={() => (settingsOpen = false)} onsaved={() => { words = null; if (d) preview(); }} />{/if}
+
 <style>
   .wz { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 0 0 14px; padding: 0; list-style: none; color: var(--text-4); font-weight: 600; } .wz li { display: inline-flex; align-items: center; gap: 8px; } .wz i { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--wash); font-style: normal; font-size: 11.5px; font-weight: 700; } .wz .now { color: var(--text-1); } .wz .now i { background: var(--mark); color: var(--mark-fg); } .wz .past i { background: #1f9d6b; color: #fff; }
   .pt { width: 100%; white-space: pre; overflow: auto; font-size: var(--text-sm); }
@@ -311,7 +328,11 @@
   .vals { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
   .val { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border: 0; border-radius: 999px; background: var(--wash-2); color: var(--text-2); font: inherit; font-size: var(--text-sm); cursor: pointer; box-shadow: inset 0 0 0 1px var(--line-card); }
   .val:hover { background: var(--wash); }
-  .val.closed { background: color-mix(in srgb, #1f9d6b 13%, transparent); color: #157a52; box-shadow: none; }
+  .val.o-closed { background: color-mix(in srgb, #1f9d6b 13%, transparent); color: #157a52; box-shadow: none; }
+  .val.o-ignore { background: var(--wash); color: var(--text-3); box-shadow: none; text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--text-3) 50%, transparent); }
+  .nw { padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, #d97706 16%, transparent); color: #92400e; font-size: 10px; font-weight: 700; text-decoration: none; }
+  .big { background: color-mix(in srgb, #d97706 12%, transparent); color: #92400e; }
+  .dt { height: 30px; width: 150px; }
   .val small { color: var(--text-4); font-variant-numeric: tabular-nums; }
   .note { display: flex; gap: 7px; align-items: center; padding: 7px 10px; margin: 0 0 10px; border-radius: var(--radius-sm); background: var(--bg-3); }
   .map { margin-bottom: 10px; border: 1px solid var(--border-1); border-radius: var(--radius-sm); }

@@ -432,9 +432,9 @@ class InitiativeData:
         self._initiative(conn, iid)
         r = conn.execute(select(initiative_schema).where(initiative_schema.c.initiative_id == iid)).mappings().first()
         if not r:
-            return {"columns": [], "key_column": None, "key_columns": [], "template_name": None, "version": 0}
+            return {"columns": [], "key_column": None, "key_columns": [], "template_name": None, "version": 0, "resync": {}}
         return {"columns": json.loads(r["columns"]), "key_column": r["key_column"], "key_columns": key_cols(r["key_column"]),
-                "template_name": r["template_name"], "version": r["version"]}
+                "template_name": r["template_name"], "version": r["version"], "resync": json.loads(r["resync"] or "{}")}
 
     def schema(self, p: Principal, iid: int) -> dict:
         with self.db.read() as conn:

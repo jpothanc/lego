@@ -83,6 +83,17 @@ and rows. No code or database change is needed per schema.
   If the initiative keeps no identifying column, Resync picks one that is filled in and unique in the extract
   and in Lego (and keeps it on apply); only when none is does it ask. Columns new in the extract are offered:
   add them as columns, or leave them out.
+  **Remembered settings** (`GET`/`PUT /initiatives/{id}/resync/settings`, column `initiative_schema.resync`,
+  migration 0043): each apply teaches Lego the status column, what every status word means and headers matched
+  by hand, so the next extract needs nothing by hand. **Settings** in the resync view shows and edits them,
+  plus who owns each column (source: its value wins; Lego: kept, the extract only fills it while empty), whether
+  a blank cell clears a value, and the default for rows not in the extract.
+  Status words mean **still open**, **closed** or **leave as is** (never closes or reopens, e.g. Risk accepted);
+  words not seen before are marked new.
+  **Extract taken on** (the file's date by default): a SWCI report or a row done in Lego after that day is
+  **Newer in Lego** and left alone, so an old extract never undoes recent work.
+  **Big change:** when more than 30% of 10 or more rows would close or reopen, or more than half are missing,
+  the preview warns and applying needs the initiative's name typed.
   Which source values mean closed is recognised (closed, done, remediated, cancelled…) and can be flipped
   per value in the preview. Each row records the source's status (`external_status`, `external_note`).
   Apply writes everything in one transaction or nothing; each SWCI lead gets one notice saying what

@@ -496,9 +496,23 @@ class ResyncIn(Body):
     key_columns: list[str] = Field([], description="Column keys that together identify a row; empty = the initiative's own")
     closed_values: Optional[list[str]] = Field(None, description="Source status values that mean closed; omitted = recognised words")
     missing: str = Field("keep", description="Rows in Lego the extract doesn't have: keep, or close")
-    headers: list[str] = Field([], description="The extract's headers: a Status column is taken as the source's status")
+    headers: list[str] = Field([], description="The extract's headers: learned names and the status column are found by them")
+    auto: bool = Field(True, description="Map columns by the headers and what this initiative learned (off once you map them yourself)")
+    status_words: Optional[dict[str, str]] = Field(None, description="What source status values mean: open, closed or ignore")
+    extract_date: Optional[str] = Field(None, description="When the extract was taken: work Lego moved on since then is left alone")
+    confirm_big: bool = Field(False, description="Apply even though a large share of rows would close, reopen or be missing")
+
     stream_id: Optional[int] = None
     schema_version: int
+
+
+class ResyncSettingsIn(Body):
+    status_column: Optional[str] = None
+    words: dict[str, str] = {}
+    aliases: dict[str, str] = {}
+    owners: dict[str, str] = {}
+    blank_clears: bool = False
+    missing: str = "keep"
 
 
 class ContactsIn(Body):

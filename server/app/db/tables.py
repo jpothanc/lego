@@ -309,6 +309,9 @@ initiative_schema = Table(
     Column("columns", UnicodeText, nullable=False),
     Column("key_column", String(400)),                # unique per row ("a,b": together); re-pasting and resync match by it
     Column("template_name", Unicode(160)),            # where the copy came from (information only)
+    # JSON: how this initiative's source extract reads (services/initiative_resync.py): status column, what each
+    # status word means, header names, which side owns a column, blank cells, rows not in the extract.
+    Column("resync", UnicodeText),
     *_audit_cols(),
 )
 

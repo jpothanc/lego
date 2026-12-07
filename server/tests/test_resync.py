@@ -59,7 +59,7 @@ def test_preview_sorts_every_row_and_writes_nothing(w):
     r = _sync(w, FEED)
     assert r.status_code == 200, r.text
     d = r.json()
-    assert d["summary"] == {"new": 1, "closed": 2, "reopened": 2, "changed": 0, "unchanged": 0, "missing": 1, "error": 2, "total": 7}
+    assert d["summary"] == {"new": 1, "closed": 2, "reopened": 2, "changed": 0, "unchanged": 0, "recent": 0, "missing": 1, "error": 2, "total": 7}
     assert d["effects"] == {"finish": 1, "withdraw": 1, "send_back": 1}
     assert d["key_columns"] == ["host"] and not d["key_changed"] and d["has_status"]
     assert {v["value"]: v["closed"] for v in d["status_values"]} == {"Open": False, "Closed": True, "Remediated": True, "In progress": False}
@@ -150,7 +150,7 @@ def test_a_status_column_of_unknown_words_is_the_sources_status(w):
     p = c.post(w["I"] + "/resync/preview", json={"rows": d["rows"], "mapping": d["mapping"], "headers": d["headers"],
                                                  "schema_version": d["schema"]["version"]}).json()
     assert p["mapping"][3] == "source_status" and p["summary"]["closed"] == 1
-    assert p["status_values"] == [{"value": "Decommissioned", "count": 1, "closed": True}]
+    assert p["status_values"] == [{"value": "Decommissioned", "count": 1, "outcome": "closed", "closed": True, "known": False}]
 
 
 def test_without_a_kept_key_lego_finds_one(w):
@@ -198,3 +198,85 @@ def test_versions_stay_text_when_columns_are_proposed():
     from app.services.initiative_data import infer_column
     assert infer_column("Version", ["8.6", "8.10", "7.9"])["type"] == "text"
     assert infer_column("Cores", ["4", "8", "16"])["type"] == "number"
+
+
+def _body(w, text, **kw):
+    d = w["c"].post(w["I"] + "/items/paste", json={"text": text}).json()
+    return dict({"rows": d["rows"], "mapping": d["mapping"], "headers": d["headers"], "schema_version": d["schema"]["version"]}, **kw)
+
+
+def test_lego_remembers_the_status_column_words_and_renamed_headers(w):
+    c, I = w["c"], w["I"]
+    # The source calls the host "Server" and its status "Remediation state", with words of its own.
+    text = "Server\tOS\tSWCI\tRemediation state\nsrv1\tRHEL7\tAT-1\tRotated\nsrv2\tRHEL7\tAT-1\tOn hold"
+    b = _body(w, text)
+    b["mapping"][0], b["mapping"][3], b["auto"] = "attr.host", "source_status", False      # mapped by hand the first time
+    b["status_words"] = {"Rotated": "closed", "On hold": "ignore"}
+    assert c.post(I + "/resync/apply", json=b).status_code == 200
+    cfg = c.get(I + "/resync/settings").json()["settings"]
+    assert cfg["status_column"] == "Remediation state" and cfg["aliases"] == {"server": "host"}
+    assert cfg["words"]["Rotated"] == "closed" and cfg["words"]["On hold"] == "ignore"
+    # Next time nothing needs doing by hand.
+    p = c.post(I + "/resync/preview", json=_body(w, text)).json()
+    assert p["mapping"][0] == "attr.host" and p["mapping"][3] == "source_status"
+    assert {v["value"]: (v["outcome"], v["known"]) for v in p["status_values"]} == {"Rotated": ("closed", True), "On hold": ("ignore", True)}
+    assert p["summary"]["unchanged"] == 2
+
+
+def test_leave_as_is_never_closes_or_reopens(w):
+    c, I = w["c"], w["I"]
+    v = _rows(w)["srv1"]["version"]
+    assert c.patch(I + "/items/%d" % w["row"]["id"], json={"status": "done", "version": v}).status_code == 200
+    p = c.post(I + "/resync/preview", json=_body(w, "Host\tOS\tSWCI\tStatus\nsrv1\tRHEL7\tAT-1\tPending verification",
+                                                status_words={"Pending verification": "ignore"})).json()
+    assert p["summary"]["unchanged"] == 1 and p["summary"]["reopened"] == 0
+
+
+def test_work_lego_moved_on_after_the_extract_is_left_alone(w):
+    from datetime import date, timedelta
+    ids, pids = _setup(w)
+    text = "Host\tOS\tSWCI\tStatus\nsrv3\tRHEL7\tAT-1\tOpen\nsrv4\tRHEL7\tAT-1\tOpen"
+    old = (date.today() - timedelta(days=3)).isoformat()
+    p = w["c"].post(w["I"] + "/resync/preview", json=_body(w, text, extract_date=old)).json()
+    by = {e["key"]: e for e in p["results"] if e["row"]}
+    assert by["srv3"]["kind"] == by["srv4"]["kind"] == "recent" and not p["effects"]["send_back"]
+    # An extract taken after the report: the source still has it open, so it goes back.
+    later = (date.today() + timedelta(days=1)).isoformat()
+    p = w["c"].post(w["I"] + "/resync/preview", json=_body(w, text, extract_date=later)).json()
+    assert p["summary"]["reopened"] == 2 and p["effects"]["send_back"] == 1
+
+
+def test_columns_lego_owns_and_blank_cells_that_clear(w):
+    c, I = w["c"], w["I"]
+    s = c.get(I + "/schema").json()
+    cols = s["columns"] + [{"label": "Note", "type": "text"}]
+    c.put(I + "/schema", json={"version": s["version"], "columns": cols, "key_column": "host"})
+    v = _rows(w)["srv1"]["version"]
+    c.patch(I + "/items/%d" % w["row"]["id"], json={"attributes": {"note": "Kept by us"}, "version": v})
+    text = "Host\tOS\tSWCI\tNote\nsrv1\tRHEL9\tAT-1\tFrom source"
+    assert c.post(I + "/resync/preview", json=_body(w, text)).json()["summary"]["changed"] == 1
+    r = c.put(I + "/resync/settings", json={"owners": {"note": "lego"}, "blank_clears": True})
+    assert r.status_code == 200 and r.json()["settings"]["owners"] == {"note": "lego"}
+    p = c.post(I + "/resync/preview", json=_body(w, text)).json()
+    e = next(e for e in p["results"] if e["key"] == "srv1")
+    assert [x["field"] for x in e["changes"]] == ["attributes.os"]                 # Note is Lego's: not overwritten
+    # Blank in the source clears a column the source owns (OS), never one Lego owns or the key.
+    p = c.post(I + "/resync/preview", json=_body(w, "Host\tOS\tSWCI\tNote\nsrv1\t\tAT-1\t")).json()
+    e = next(e for e in p["results"] if e["key"] == "srv1")
+    assert e["changes"] == [{"field": "attributes.os", "label": "OS", "old": "RHEL7", "new": None}]
+    assert c.put(I + "/resync/settings", json={"owners": {"nope": "lego"}}).status_code == 422
+    assert c.put(I + "/resync/settings", json={"words": {"x": "maybe"}}).status_code == 422
+
+
+def test_a_big_change_must_be_confirmed(w):
+    c, I, a = w["c"], w["I"], w["a"]["id"]
+    for i in range(2, 13):
+        c.post(I + "/items", json={"application_id": a, "attributes": {"host": "srv%d" % i, "os": "RHEL7"}})
+    text = "Host\tOS\tSWCI\tStatus\n" + "\n".join("srv%d\tRHEL7\tAT-1\tClosed" % i for i in range(1, 13))
+    p = c.post(I + "/resync/preview", json=_body(w, text)).json()
+    assert p["guard"] and p["guard"]["moving"] == 12 and p["guard"]["of"] == 12
+    r = c.post(I + "/resync/apply", json=_body(w, text))
+    assert r.status_code == 409 and "Confirm" in r.json()["error"]["message"]
+    assert _rows(w)["srv1"]["status"] != "done"                                    # nothing was written
+    assert c.post(I + "/resync/apply", json=_body(w, text, confirm_big=True)).status_code == 200
+    assert _rows(w)["srv1"]["status"] == "done"

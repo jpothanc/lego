@@ -1270,6 +1270,16 @@ def resync_preview(iid: int, body: s.ResyncIn, svc: Services = Depends(services)
     return svc.resync.run(p, iid, body.model_dump(), commit=False)
 
 
+@router.get("/initiatives/{iid}/resync/settings", tags=["initiative data"], summary="What Lego remembers about this initiative's source extract")
+def resync_settings(iid: int, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.resync.settings(p, iid)
+
+
+@router.put("/initiatives/{iid}/resync/settings", tags=["initiative data"], summary="Edit the remembered status column, status words, header names and column owners")
+def save_resync_settings(iid: int, body: s.ResyncSettingsIn, svc: Services = Depends(services), p: Principal = Depends(principal)):
+    return svc.resync.save_settings(p, iid, body.model_dump())
+
+
 @router.post("/initiatives/{iid}/resync/apply", tags=["initiative data"],
              summary="Apply a resync in one transaction: add, update, close or reopen rows and take back or send back SWCI work")
 def resync_apply(iid: int, body: s.ResyncIn, svc: Services = Depends(services), p: Principal = Depends(principal)):

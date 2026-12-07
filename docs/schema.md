@@ -1,6 +1,6 @@
 # Lego: schema and configuration
 
-Version 0042. Made from the table definitions by `manage.py schema-doc`, so don't edit it by hand.
+Version 0043. Made from the table definitions by `manage.py schema-doc`, so don't edit it by hand.
 
 ## In short
 

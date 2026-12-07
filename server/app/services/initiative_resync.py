@@ -36,7 +36,9 @@ from app.services.inbox import notify
 from app.services.initiative_data import (BUILTINS, MAX_KEYS, NEED_SWCI, InitiativeData, _clean_attrs, _coerce, _defs, _key_value,
                                           _Resolver, can_edit, key_cols)
 
-KINDS = ("new", "closed", "reopened", "changed", "unchanged", "missing", "error")
+KINDS = ("new", "closed", "reopened", "changed", "unchanged", "recent", "missing", "error")
+OUTCOMES = ("open", "closed", "ignore")      # what a source status word means; ignore = never closes or reopens
+BIG_SHARE, BIG_MISSING, BIG_MIN = 0.3, 0.5, 10   # a resync that would close/reopen more than this asks to be confirmed
 # Source values that mean finished. Anything else is still open; the preview lets you flip a value either way.
 CLOSED_WORDS = re.compile(r"^(done|closed?|complete[d]?|finish(ed)?|resolved|fixed|remediated|mitigated|retired|decommissioned|"
                           r"migrated|cancell?ed|withdrawn|rejected|accepted|riskaccepted|notapplicable|na|n/a|exempt(ed)?|"
@@ -106,12 +108,14 @@ class Resync:
         if missing_mode not in ("keep", "close"):
             raise ValidationFailed("Unknown option.", [field_error("missing", "keep or close")])
         mapping = [SOURCE if m == "status" else m for m in mapping]      # in a resync the status column is the source's
-        heads = body.get("headers") or []
-        if SOURCE not in mapping and body.get("closed_values") is None:
-            # A Status column whose words Lego doesn't know (Decommissioned, Migrated...) is still the source's status.
-            hit = next((i for i, h in enumerate(heads) if i < len(mapping) and not mapping[i] and STATUS_HEAD.match(_norm(h))), None)
-            if hit is not None:
-                mapping[hit] = SOURCE
+        heads = [str(h or "") for h in (body.get("headers") or [])]
+        auto = bool(heads) and body.get("auto", True) and body.get("closed_values") is None
+        extract_date = None
+        if body.get("extract_date"):
+            try:
+                extract_date = date.fromisoformat(str(body["extract_date"])[:10])
+            except ValueError:
+                raise ValidationFailed("That isn't a date.", [field_error("extract_date", "YYYY-MM-DD")])
 
         with (self.db.begin() if commit else self.db.read()) as conn:
             self._need(conn, p, iid)
@@ -119,6 +123,24 @@ class Resync:
             self.idata._need_schema(sch)
             if sch["version"] != body.get("schema_version"):
                 raise Conflict("The columns changed while you were resyncing. Close this and start again.")
+            cfg = sch.get("resync") or {}
+            if auto:
+                # What this initiative's extracts have taught Lego: header names that were renamed, and the status column.
+                own = {c["key"] for c in sch["columns"] if c.get("active", True)}
+                for i, h in enumerate(heads):
+                    k = (cfg.get("aliases") or {}).get(_norm(h))
+                    if i < len(mapping) and not mapping[i] and k in own and "attr." + k not in mapping:
+                        mapping[i] = "attr." + k
+                if SOURCE not in mapping:
+                    known = _norm(cfg.get("status_column") or "")
+                    hit = next((i for i, h in enumerate(heads) if i < len(mapping) and not mapping[i] and known and _norm(h) == known), None)
+                    if hit is None:
+                        # A Status column whose words Lego doesn't know (Decommissioned, Migrated...) is still the source's status.
+                        hit = next((i for i, h in enumerate(heads) if i < len(mapping) and not mapping[i] and STATUS_HEAD.match(_norm(h))), None)
+                    if hit is not None:
+                        mapping[hit] = SOURCE
+            owners = {k: v for k, v in (cfg.get("owners") or {}).items() if v in ("source", "lego")}
+            blank_clears = bool(cfg.get("blank_clears"))
             grown = self.idata._grow_choices(conn, p, iid, sch, mapping, rows)
             defs = {("attr." + d.field_key): d for d in _defs(sch["columns"]) if d.active}
             labels = {c["key"]: c["label"] for c in sch["columns"]}
@@ -196,9 +218,19 @@ class Resync:
                     if v:
                         counts[v.casefold()] = counts.get(v.casefold(), 0) + 1
                         first.setdefault(v.casefold(), v)
-            given = body.get("closed_values")
-            closed_set = {str(v).strip().casefold() for v in given} if given is not None else {k for k, v in first.items() if looks_closed(v)}
-            status_values = [{"value": first[k], "count": n, "closed": k in closed_set} for k, n in sorted(counts.items(), key=lambda x: -x[1])]
+            # What each word means: what was said now, else what this initiative learned, else Lego's guess.
+            saved = {str(k).casefold(): v for k, v in (cfg.get("words") or {}).items() if v in OUTCOMES}
+            given: dict[str, str] = {}
+            if body.get("status_words") is not None:
+                given = {str(k).strip().casefold(): v for k, v in body["status_words"].items() if v in OUTCOMES}
+            elif body.get("closed_values") is not None:
+                closed = {str(v).strip().casefold() for v in body["closed_values"]}
+                given = {k: ("closed" if k in closed else "open") for k in first}
+
+            def outcome(k: str) -> str:
+                return given.get(k) or saved.get(k) or ("closed" if looks_closed(first.get(k, k)) else "open")
+            status_values = [{"value": first[k], "count": n, "outcome": outcome(k), "closed": outcome(k) == "closed", "known": k in saved}
+                             for k, n in sorted(counts.items(), key=lambda x: -x[1])]
 
             alldefs = _defs(sch["columns"])
             now = utcnow()
@@ -210,19 +242,27 @@ class Resync:
             def show_key(attrs):
                 return " · ".join(str(attrs.get(k, "")) for k in want)
 
-            def status_plan(r: dict, src: str | None) -> tuple[str | None, str | None]:
-                """(new row status, what happens to its SWCI work) for what the source says."""
+            def newer(at) -> bool:
+                """Lego moved on after the extract was taken: the source can't know yet, so it mustn't undo it."""
+                return bool(extract_date and at and at.date() >= extract_date)
+
+            def status_plan(r: dict, src: str | None) -> tuple[str | None, str | None, bool]:
+                """(new row status, what happens to its SWCI work, left alone because Lego is newer) for what the source says."""
                 w = open_work.get(r["id"])
                 if src == "closed":
                     if w:
-                        return "done", ("finish" if w["status"] == "verify" else "withdraw")
-                    return ("done" if r["status"] != "done" else None), None
+                        return "done", ("finish" if w["status"] == "verify" else "withdraw"), False
+                    return ("done" if r["status"] != "done" else None), None, False
                 if src == "open":
                     if w and (w["status"] == "verify" or w["status"] in REPORTED):
-                        return ("in_progress" if r["status"] == "done" else None), "send_back"
+                        if newer(w.get("status_at")):
+                            return None, None, True
+                        return ("in_progress" if r["status"] == "done" else None), "send_back", False
                     if not w and r["status"] == "done":
-                        return "todo", None
-                return None, None
+                        if newer(r.get("updated_at")):
+                            return None, None, True
+                        return "todo", None, False
+                return None, None, False
 
             for n, raw in enumerate(rows):
                 if not any((c or "").strip() for c in raw):
@@ -232,10 +272,13 @@ class Resync:
                 attrs: dict = {}
                 vals: dict = {}
                 src_raw = app_raw = None
+                blanks: set[str] = set()
                 for i, target in enumerate(mapping):
                     v = (raw[i] if i < len(raw) else "").strip()
+                    if target in defs and not v:
+                        blanks.add(defs[target].field_key)
                     if not target or not v:
-                        continue            # a blank cell keeps what is there
+                        continue            # a blank cell keeps what is there (unless blank cells clear, below)
                     try:
                         if target in defs:
                             attrs[defs[target].field_key] = _coerce(defs[target], v)
@@ -250,7 +293,7 @@ class Resync:
                             app_raw = v
                     except ValueError as exc:
                         errors.append("%s: %s" % (defs[target].label, exc) if target in defs else str(exc))
-                src = None if src_raw is None else ("closed" if src_raw.casefold() in closed_set else "open")
+                src = None if src_raw is None else outcome(src_raw.casefold())
                 entry = {"row": n + 1, "kind": "error", "key": show_key(attrs), "item_id": None, "swci": None, "stage": None,
                          "source_status": src_raw, "changes": [], "work": None, "errors": errors}
                 try:
@@ -280,7 +323,7 @@ class Resync:
                                    "due_date": vals.get("due_date"), "application_id": vals["application_id"], "stream_id": sid,
                                    "key_value": kv, "attributes": json.dumps(full), "created_at": now, "created_by": p.user_id,
                                    "updated_at": now, "updated_by": p.user_id, "version": 1}
-                            if src:
+                            if src in ("open", "closed"):
                                 ins.update(external_status=src, external_checked_at=now, external_checked_by=p.user_id,
                                            external_note=("Source: %s" % src_raw)[:1000])
                             inserts.append(ins)
@@ -291,10 +334,21 @@ class Resync:
                             if not hit["application_id"] and not vals.get("application_id"):
                                 raise ValidationFailed(NEED_SWCI)
                             old = json.loads(hit["attributes"] or "{}")
+                            filled = lambda v: v not in (None, "", [])
+                            # Columns Lego owns: the source only fills them while they are empty.
+                            attrs = {k: v for k, v in attrs.items() if not (owners.get(k) == "lego" and filled(old.get(k)))}
                             merged = _clean_attrs(alldefs, attrs, old, True)
+                            cleared = set()
+                            if blank_clears:
+                                req = {d.field_key for d in alldefs if d.required}
+                                cleared = {k for k in blanks if owners.get(k) != "lego" and k not in want and k not in req and filled(old.get(k))}
+                                for k in cleared:
+                                    merged.pop(k, None)
                             ch = [{"field": "attributes." + k, "label": labels.get(k, k), "old": old.get(k), "new": merged.get(k)}
-                                  for k in attrs if old.get(k) != merged.get(k)]
+                                  for k in list(attrs) + sorted(cleared) if old.get(k) != merged.get(k)]
                             for f, lab in (("application_id", "SWCI"), ("owner", "Owner"), ("due_date", "Due date")):
+                                if f in vals and owners.get(f) == "lego" and hit[f] is not None:
+                                    vals.pop(f)
                                 if f in vals and vals[f] != hit[f]:
                                     if f == "application_id":
                                         if not p.sees_all_risks and hit["eff_stream"] not in res.mine:
@@ -302,17 +356,18 @@ class Resync:
                                         res.check_place(vals[f], hit["stream_id"])
                                     ch.append({"field": f, "label": lab, "old": hit[f].isoformat() if isinstance(hit[f], date) else hit[f],
                                                "new": vals[f].isoformat() if isinstance(vals[f], date) else vals[f]})
-                            new_status, effect = status_plan(hit, src)
+                            new_status, effect, recent = status_plan(hit, src)
                             if new_status:
                                 ch.append({"field": "status", "label": "Status", "old": hit["status"], "new": new_status})
-                            kind = ("closed" if src == "closed" else "reopened") if (new_status or effect) else "changed" if ch else "unchanged"
-                            ext = src is not None and (hit["external_status"] != src or (hit["external_note"] or "") != ("Source: %s" % src_raw)[:1000])
+                            kind = ("closed" if src == "closed" else "reopened") if (new_status or effect) else "recent" if recent else "changed" if ch else "unchanged"
+                            ext = src in ("open", "closed") and not recent and (
+                                hit["external_status"] != src or (hit["external_note"] or "") != ("Source: %s" % src_raw)[:1000])
                             entry.update(kind=kind, changes=ch, work=effect)
                             if effect:
                                 effects[effect] += 1
                             if ch or effect or ext or (key_changed and kv != hit["key_value"]):
                                 updates.append({"hit": hit, "attrs": merged, "kv": kv, "vals": {f: vals[f] for f in vals if vals[f] != hit[f]},
-                                                "status": new_status, "effect": effect, "src": src, "src_raw": src_raw, "changes": ch})
+                                                "status": new_status, "effect": effect, "src": None if recent else src, "src_raw": src_raw, "changes": ch})
                 except ValidationFailed as exc:
                     errors += [d["message"] for d in (exc.details or [])] or [exc.message]
                 if errors:
@@ -329,7 +384,7 @@ class Resync:
                          "stage": stage_of(r["status"], works.get((r["id"], r["application_id"]))), "source_status": None,
                          "changes": [], "work": None, "errors": []}
                 if missing_mode == "close":
-                    new_status, effect = status_plan(r, "closed")
+                    new_status, effect, _recent = status_plan(r, "closed")
                     if new_status:
                         entry["changes"] = [{"field": "status", "label": "Status", "old": r["status"], "new": new_status}]
                     entry["work"] = effect
@@ -342,13 +397,81 @@ class Resync:
                 summary["missing"] += 1
                 out.append(entry)
 
+            # A wrong or partial file shows as a large share of rows closing, reopening or missing: ask before applying.
+            here = len(existing) + len(unkeyed)
+            moving = summary["closed"] + summary["reopened"] + (summary["missing"] if missing_mode == "close" else 0)
+            guard = None
+            if here >= BIG_MIN and (moving / here > BIG_SHARE or summary["missing"] / here > BIG_MISSING):
+                guard = {"moving": moving, "missing": summary["missing"], "of": here,
+                         "message": "This would close or reopen %d and finds %d missing of the %d rows here. Check it is the right, complete extract."
+                         % (moving, summary["missing"], here)}
             if commit:
+                if guard and not body.get("confirm_big"):
+                    raise Conflict(guard["message"] + " Confirm to apply it anyway.", [field_error("confirm_big", "required")])
                 self._write(conn, p, iid, sch, kc, key_changed, inserts, updates, open_work, summary, effects)
-            order = {k: i for i, k in enumerate(("error", "closed", "reopened", "new", "changed", "missing", "unchanged"))}
+                self._learn(conn, iid, cfg, sch, heads, mapping, si, first, outcome, missing_mode)
+            order = {k: i for i, k in enumerate(("error", "closed", "reopened", "new", "changed", "recent", "missing", "unchanged"))}
             out.sort(key=lambda e: (order[e["kind"]], e["row"] or 10 ** 9))
             return {"summary": summary, "effects": effects, "mapping": mapping, "results": out, "status_values": status_values, "has_status": si is not None,
                     "key_columns": want, "key_label": key_text, "key_changed": key_changed, "key_picked": picked, "new_choices": grown, "missing": missing_mode,
+                    "guard": guard, "extract_date": extract_date.isoformat() if extract_date else None, "settings": cfg,
                     "last": self.last(conn, iid), "committed": commit}
+
+    # ── remembered settings ─────────────────────────────────────────
+
+    def _learn(self, conn, iid: int, cfg: dict, sch: dict, heads, mapping, si, first, outcome, missing_mode) -> None:
+        """What this resync taught Lego, for the next one: the status column, what its words mean, renamed headers."""
+        new = dict(cfg)
+        if si is not None and si < len(heads) and heads[si].strip():
+            new["status_column"] = heads[si].strip()
+        words = dict(cfg.get("words") or {})
+        words.update({first[k]: outcome(k) for k in first})
+        new["words"] = {k: v for k, v in words.items() if v in OUTCOMES}
+        names = {c["key"]: c for c in sch["columns"]}
+        aliases = dict(cfg.get("aliases") or {})
+        for i, m in enumerate(mapping):
+            if m.startswith("attr.") and i < len(heads) and heads[i].strip():
+                c = names.get(m[5:])
+                if c and _norm(heads[i]) not in (_norm(c["label"]), _norm(c["key"])):
+                    aliases[_norm(heads[i])] = c["key"]
+        new["aliases"] = aliases
+        new["missing"] = missing_mode
+        if new != cfg:
+            conn.execute(update(initiative_schema).where(initiative_schema.c.initiative_id == iid).values(resync=json.dumps(new)))
+
+    def settings(self, p: Principal, iid: int) -> dict:
+        with self.db.read() as conn:
+            self._need(conn, p, iid)
+            sch = self.idata._schema_row(conn, iid)
+            return {"settings": sch.get("resync") or {}, "columns": [{"key": c["key"], "label": c["label"]} for c in sch["columns"] if c.get("active", True)]}
+
+    def save_settings(self, p: Principal, iid: int, body: dict) -> dict:
+        """Edit what Lego remembers: the status column, each word's meaning, header names, column owners, blank cells."""
+        with self.db.begin() as conn:
+            self._need(conn, p, iid)
+            sch = self.idata._schema_row(conn, iid)
+            if not sch["version"]:
+                raise ValidationFailed("Set up this initiative's columns first.", [field_error("columns", "no columns yet")])
+            keys = {c["key"] for c in sch["columns"]} | {"owner", "due_date"}
+            words = {str(k).strip()[:200]: v for k, v in (body.get("words") or {}).items() if str(k).strip()}
+            if any(v not in OUTCOMES for v in words.values()):
+                raise ValidationFailed("Each word means open, closed or leave as is.", [field_error("words", "open, closed or ignore")])
+            owners = body.get("owners") or {}
+            if any(k not in keys or v not in ("source", "lego") for k, v in owners.items()):
+                raise ValidationFailed("Each column is owned by the source or by Lego.", [field_error("owners", "source or lego")])
+            aliases = {_norm(k): v for k, v in (body.get("aliases") or {}).items() if _norm(k)}
+            if any(v not in keys for v in aliases.values()):
+                raise ValidationFailed("A header name must point at one of this initiative's columns.", [field_error("aliases", "unknown column")])
+            missing = body.get("missing") or "keep"
+            if missing not in ("keep", "close"):
+                raise ValidationFailed("Unknown option.", [field_error("missing", "keep or close")])
+            new = {"status_column": (str(body.get("status_column") or "").strip()[:200] or None), "words": words, "aliases": aliases,
+                   "owners": {k: v for k, v in owners.items() if v == "lego"}, "blank_clears": bool(body.get("blank_clears")), "missing": missing}
+            old = sch.get("resync") or {}
+            conn.execute(update(initiative_schema).where(initiative_schema.c.initiative_id == iid).values(resync=json.dumps(new)))
+            audit.write(conn, actor=p.user_id, entity_type="initiative", entity_id=iid, action="resync_settings",
+                        changes=[{"field": k, "old": old.get(k), "new": v} for k, v in new.items() if old.get(k) != v])
+        return self.settings(p, iid)
 
     # ── writing ──────────────────────────────────────────────────────
 
@@ -377,7 +500,7 @@ class Resync:
                     vals["key_value"] = u["kv"]
                 if u["status"]:
                     vals["status"] = u["status"]
-                if u["src"]:
+                if u["src"] in ("open", "closed"):
                     vals.update(external_status=u["src"], external_checked_at=now, external_checked_by=p.user_id,
                                 external_note=("Source: %s" % u["src_raw"])[:1000] if u["src_raw"] else "Not in the source extract any more")
                 # The row may only have moved on through our own key update above; anything else means someone edited it.
