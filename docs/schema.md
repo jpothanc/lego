@@ -11,7 +11,7 @@ Version 0043. Made from the table definitions by `manage.py schema-doc`, so don'
 | Triggers | 1: audit rows can't be changed or deleted |
 | Views and stored procedures | None |
 | Settings in the database | 19, besides the lists and Email |
-| Settings in the file | 4: the database connection |
+| Settings in the file | 6: the database connection |
 
 ## Tables by group
 
@@ -144,7 +144,9 @@ The only configuration file. It says where the database is, and nothing else.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `database.url` | `(set for each environment)` | Where the database is and how to sign in to it. A password in it belongs in `LEGO_DB_URL` instead |
+| `database.url` | `(set for each environment)` | Where the database is and how to sign in to it. A password in it may be plain text, or `${key}` from a passwords file, or `LEGO_DB_URL` |
+| `database.connection_string` | `(none)` | A plain ODBC connection string instead of the url, as in Seek; wins over the url. `${key}` comes from a passwords file |
+| `database.password_properties_file` | `config/passwords.properties` | Passwords file for `${key}`, when that file exists. Otherwise passwords.properties in this folder. `LEGO_PROPERTIES_FILE` wins when that file exists |
 | `database.schema` | `lego` | Schema the tables are in |
 | `database.pool_size` | `5` | Connections kept open |
 | `database.echo` | `false` | Writes every SQL statement to the log, for looking for problems |
@@ -183,6 +185,7 @@ They win over the file and the database. None is required. Those marked Only her
 |---|---|---|
 | `LEGO_DB_URL` | Database connection, instead of app.yaml | Yes |
 | `LEGO_DB_SCHEMA` | Schema, instead of app.yaml | Yes |
+| `LEGO_PROPERTIES_FILE` | Passwords file for ${key}, when that file exists. Otherwise the file named in app.yaml, otherwise passwords.properties next to app.yaml, otherwise the password written in app.yaml | Only here |
 | `LEGO_AUTH_MODE` | Sign-in: header (company sign-in, the default), dev (everyone is an admin: own machine only), or entra (not built yet) | Only here |
 | `LEGO_AUTH_PASSWORDS` | Password sign-in on or off, whatever Administration > Settings says (false: the way back in when locked out) | Only here |
 | `LEGO_LDAP_BIND_PASSWORD` | Password of the directory's service account | Only here |

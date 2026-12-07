@@ -137,7 +137,9 @@ def load_settings(config_dir: Path | None = None) -> Settings:
     raw = {"database": _read_yaml(cdir / "app.yaml").get("database") or {}}
 
     db = raw.setdefault("database", {})
-    # A plain ODBC connection string, as in Seek, instead of a SQLAlchemy url; ${key} from passwords.properties.
+    # A plain ODBC connection string, as in Seek, instead of a SQLAlchemy url.
+    # ${key} comes from LEGO_PROPERTIES_FILE, else the file named here, else passwords.properties
+    # beside app.yaml. With none of those, the value written in app.yaml is used as it is.
     plain, props = db.pop("connection_string", None), secrets.properties_path(cdir, db.pop("password_properties_file", None))
     if os.environ.get("LEGO_DB_URL"):
         db["url"] = os.environ["LEGO_DB_URL"]

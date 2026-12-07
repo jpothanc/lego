@@ -19,7 +19,7 @@ td:first-child { min-width: 20px; } code { font: 12.5px Consolas, monospace; col
 <tr><td>Triggers</td><td>1: audit rows can't be changed or deleted</td></tr>
 <tr><td>Views and stored procedures</td><td>None</td></tr>
 <tr><td>Settings in the database</td><td>19, besides the lists and Email</td></tr>
-<tr><td>Settings in the file</td><td>4: the database connection</td></tr></tbody></table></div>
+<tr><td>Settings in the file</td><td>6: the database connection</td></tr></tbody></table></div>
 <h2 id="tables-by-group">Tables by group</h2>
 <div class="t"><table><thead><tr><th>Group</th><th>What it is for</th><th>Tables</th></tr></thead><tbody><tr><td>Streams and people</td><td>Who uses Lego, and which stream they belong to. A stream is a wall: people see only their own.</td><td>8</td></tr>
 <tr><td>SWCIs</td><td>The software components and the people responsible for them.</td><td>3</td></tr>
@@ -100,7 +100,9 @@ td:first-child { min-width: 20px; } code { font: 12.5px Consolas, monospace; col
 <h2 id="configuration">Configuration</h2>
 <h3 id="1-the-file-server-config-app-yaml">1. The file: server/config/app.yaml</h3>
 <p>The only configuration file. It says where the database is, and nothing else.</p>
-<div class="t"><table><thead><tr><th>Setting</th><th>Default</th><th>What it does</th></tr></thead><tbody><tr><td><code>database.url</code></td><td><code>(set for each environment)</code></td><td>Where the database is and how to sign in to it. A password in it belongs in <code>LEGO_DB_URL</code> instead</td></tr>
+<div class="t"><table><thead><tr><th>Setting</th><th>Default</th><th>What it does</th></tr></thead><tbody><tr><td><code>database.url</code></td><td><code>(set for each environment)</code></td><td>Where the database is and how to sign in to it. A password in it may be plain text, or <code>${key}</code> from a passwords file, or <code>LEGO_DB_URL</code></td></tr>
+<tr><td><code>database.connection_string</code></td><td><code>(none)</code></td><td>A plain ODBC connection string instead of the url, as in Seek; wins over the url. <code>${key}</code> comes from a passwords file</td></tr>
+<tr><td><code>database.password_properties_file</code></td><td><code>config/passwords.properties</code></td><td>Passwords file for <code>${key}</code>, when that file exists. Otherwise passwords.properties in this folder. <code>LEGO_PROPERTIES_FILE</code> wins when that file exists</td></tr>
 <tr><td><code>database.schema</code></td><td><code>lego</code></td><td>Schema the tables are in</td></tr>
 <tr><td><code>database.pool_size</code></td><td><code>5</code></td><td>Connections kept open</td></tr>
 <tr><td><code>database.echo</code></td><td><code>false</code></td><td>Writes every SQL statement to the log, for looking for problems</td></tr></tbody></table></div>
@@ -129,6 +131,7 @@ td:first-child { min-width: 20px; } code { font: 12.5px Consolas, monospace; col
 <p>They win over the file and the database. None is required. Those marked Only here can't be set anywhere else.</p>
 <div class="t"><table><thead><tr><th>Variable</th><th>What it does</th><th>Can be set elsewhere</th></tr></thead><tbody><tr><td><code>LEGO_DB_URL</code></td><td>Database connection, instead of app.yaml</td><td>Yes</td></tr>
 <tr><td><code>LEGO_DB_SCHEMA</code></td><td>Schema, instead of app.yaml</td><td>Yes</td></tr>
+<tr><td><code>LEGO_PROPERTIES_FILE</code></td><td>Passwords file for ${key}, when that file exists. Otherwise the file named in app.yaml, otherwise passwords.properties next to app.yaml, otherwise the password written in app.yaml</td><td>Only here</td></tr>
 <tr><td><code>LEGO_AUTH_MODE</code></td><td>Sign-in: header (company sign-in, the default), dev (everyone is an admin: own machine only), or entra (not built yet)</td><td>Only here</td></tr>
 <tr><td><code>LEGO_AUTH_PASSWORDS</code></td><td>Password sign-in on or off, whatever Administration &gt; Settings says (false: the way back in when locked out)</td><td>Only here</td></tr>
 <tr><td><code>LEGO_LDAP_BIND_PASSWORD</code></td><td>Password of the directory's service account</td><td>Only here</td></tr>
