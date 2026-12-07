@@ -105,7 +105,7 @@ def cmd_dump_sql(args) -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(body, encoding="utf-8", newline="\n")
     print("Wrote %s: %d rows in %d tables (version %s)." % (out, sum(counts.values()), sum(1 for n in counts.values() if n), build.head()))
-    print("It holds people's names, emails and password hashes; don't commit or share it.")
+    print("It holds people's names, emails and password hashes.")
     return 0
 
 

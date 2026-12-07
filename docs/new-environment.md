@@ -95,4 +95,4 @@ is already in that schema. The file is plain ASCII, so it reads the same in sqlc
 Not copied: sign-in sessions (everybody signs in again) and the per-machine settings
 (`auth.*`, such as password sign-in, `directory.*`, `cors_origins`). Email, Teams and report schedules
 arrive **off**: turn them on in Administration > Email on the environment that should send.
-The file holds people's names, emails and password hashes, so git ignores it; keep it as private as the database.
+The file holds people's names, emails and password hashes, so keep the repository as private as the database.

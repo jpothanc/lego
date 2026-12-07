@@ -76,9 +76,5 @@ server/evidence/
 *.bak
 .Python
 
-# Full copy of a database (manage.py dump-sql): people, emails, password hashes
-schema/lego_full.sql
-schema/*_full.sql
-
 # Passwords for ${key} in config/app.yaml
 *.properties
